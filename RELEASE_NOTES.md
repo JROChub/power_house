@@ -781,4 +781,3 @@ Security-upgrade candidate, unreleased
   rebuilt from the pinned Docker image. A legacy PHA fixture verifies its core
   identity but must fail protocol-specific receipt verification. Generic PHA
   and Rootprint fingerprint algorithms are unchanged.
-
