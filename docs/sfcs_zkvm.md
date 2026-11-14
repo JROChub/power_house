@@ -173,16 +173,21 @@ Install the pinned security candidate. The registry v0.4.1 backend predates
 this migration and must not be used for current proof authorization:
 
 ```bash
-cargo install --git https://github.com/JROChub/power_house \
+JULIAN_SFCS_ROOT="$HOME/.local/mfenx-sfcs-security"
+cargo install --root "$JULIAN_SFCS_ROOT" --git https://github.com/JROChub/power_house \
   --rev 325ffe4b7ca0ab57a3687656fc3f413f3e9b16cb \
   --locked --features sfcs-risc0 --bin julian power_house
 ```
+
+The dedicated installation root preserves any existing `julian` executable.
+Pass this candidate's absolute executable path and approved checksum to the
+admission policy; do not select a verifier by its ambient command name.
 
 Build a RISC Zero guest with the pinned toolchain, prepare raw private input,
 then run:
 
 ```bash
-julian sfcs risc0-prove guest.bin \
+"$JULIAN_SFCS_ROOT/bin/julian" sfcs risc0-prove guest.bin \
   --input private-input.bin \
   --artifact-output execution.pha \
   --rootprint-output execution.rootprint.json \
@@ -192,8 +197,8 @@ julian sfcs risc0-prove guest.bin \
   --report execution.report.json \
   --label private-program
 
-julian sfcs verify-risc0-pha execution.pha
-julian sfcs verify-risc0-capsule execution.phm
+"$JULIAN_SFCS_ROOT/bin/julian" sfcs verify-risc0-pha execution.pha
+"$JULIAN_SFCS_ROOT/bin/julian" sfcs verify-risc0-capsule execution.phm
 ```
 
 The command does not place the private input bytes in its report, semantic
