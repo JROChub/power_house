@@ -13,7 +13,7 @@ mod errors;
 mod policy;
 mod report;
 
-pub use canonical::{digest_bytes, digest_json, validate_sha256};
+pub use canonical::{digest_bytes, digest_json, parse_json_value, validate_sha256};
 pub use capsule::{
     semantic_packet_digest, CapsuleHeader, CoreLayer, CoreProofDescriptor, CoreVerificationPolicy,
     EquivalenceClaim, LineageLayer, MemoryBranch, MemoryCapsule, MemoryCapsuleBuilder,

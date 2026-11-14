@@ -694,44 +694,57 @@ fn handle_sfcs(sub: &str, tail: Vec<String>) {
     }
 }
 
+fn read_artifact_text(path: &Path) -> std::io::Result<String> {
+    let bytes = power_house::io::read_bounded(path, power_house::io::MAX_ARTIFACT_BYTES)?;
+    String::from_utf8(bytes)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 fn read_pha(path: &Path) -> PhaArtifact {
-    let contents = fs::read_to_string(path)
+    let contents = read_artifact_text(path)
         .unwrap_or_else(|err| fatal(&format!("failed to read {}: {err}", path.display())));
-    serde_json::from_str(&contents)
+    power_house::memory::parse_json_value(&contents)
+        .and_then(|value| serde_json::from_value(value).map_err(MemoryError::Json))
         .unwrap_or_else(|err| fatal(&format!("invalid .pha JSON in {}: {err}", path.display())))
 }
 
 fn read_rootprint(path: &Path) -> Rootprint {
-    let contents = fs::read_to_string(path)
+    let contents = read_artifact_text(path)
         .unwrap_or_else(|err| fatal(&format!("failed to read {}: {err}", path.display())));
-    serde_json::from_str(&contents).unwrap_or_else(|err| {
-        fatal(&format!(
-            "invalid Rootprint JSON in {}: {err}",
-            path.display()
-        ))
-    })
+    power_house::memory::parse_json_value(&contents)
+        .and_then(|value| serde_json::from_value(value).map_err(MemoryError::Json))
+        .unwrap_or_else(|err| {
+            fatal(&format!(
+                "invalid Rootprint JSON in {}: {err}",
+                path.display()
+            ))
+        })
 }
 
 fn read_identity(path: &Path) -> Identity {
-    let contents = fs::read_to_string(path)
+    let contents = read_artifact_text(path)
         .unwrap_or_else(|err| fatal(&format!("failed to read {}: {err}", path.display())));
-    serde_json::from_str(&contents).unwrap_or_else(|err| {
-        fatal(&format!(
-            "invalid identity JSON in {}: {err}",
-            path.display()
-        ))
-    })
+    power_house::memory::parse_json_value(&contents)
+        .and_then(|value| serde_json::from_value(value).map_err(MemoryError::Json))
+        .unwrap_or_else(|err| {
+            fatal(&format!(
+                "invalid identity JSON in {}: {err}",
+                path.display()
+            ))
+        })
 }
 
 fn read_observatory_sidecar(path: &Path) -> ObservatorySidecar {
-    let contents = fs::read_to_string(path)
+    let contents = read_artifact_text(path)
         .unwrap_or_else(|err| fatal(&format!("failed to read {}: {err}", path.display())));
-    serde_json::from_str(&contents).unwrap_or_else(|err| {
-        fatal(&format!(
-            "invalid Observatory sidecar JSON in {}: {err}",
-            path.display()
-        ))
-    })
+    power_house::memory::parse_json_value(&contents)
+        .and_then(|value| serde_json::from_value(value).map_err(MemoryError::Json))
+        .unwrap_or_else(|err| {
+            fatal(&format!(
+                "invalid Observatory sidecar JSON in {}: {err}",
+                path.display()
+            ))
+        })
 }
 
 fn read_memory_capsule(path: &Path, policy: &MemoryVerificationPolicy) -> MemoryCapsule {
@@ -744,15 +757,16 @@ fn read_memory_capsule(path: &Path, policy: &MemoryVerificationPolicy) -> Memory
 }
 
 fn read_json_value(path: &Path) -> serde_json::Value {
-    let contents = fs::read_to_string(path)
+    let contents = read_artifact_text(path)
         .unwrap_or_else(|err| fatal(&format!("failed to read {}: {err}", path.display())));
-    serde_json::from_str(&contents)
+    power_house::memory::parse_json_value(&contents)
+        .and_then(|value| serde_json::from_value(value).map_err(MemoryError::Json))
         .unwrap_or_else(|err| fatal(&format!("invalid JSON in {}: {err}", path.display())))
 }
 
 #[cfg(feature = "sfcs")]
 fn read_sfcs_graph(path: &Path) -> SfcsGraph {
-    let contents = fs::read(path)
+    let contents = power_house::io::read_bounded(path, power_house::io::MAX_ARTIFACT_BYTES)
         .unwrap_or_else(|err| fatal(&format!("failed to read {}: {err}", path.display())));
     SfcsGraph::from_slice(&contents)
         .unwrap_or_else(|err| fatal(&format!("invalid SFCS graph in {}: {err}", path.display())))

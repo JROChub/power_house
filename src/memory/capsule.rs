@@ -346,7 +346,19 @@ impl MemoryCapsule {
         path: impl AsRef<Path>,
         policy: &MemoryVerificationPolicy,
     ) -> Result<Self, MemoryError> {
-        let bytes = fs::read(path)?;
+        let bytes = crate::io::read_bounded(path, policy.max_bytes).map_err(|error| {
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput
+            ) {
+                MemoryError::rejected(
+                    RejectionTrace::new("capsule", "RESOURCE_LIMIT_EXCEEDED", error.to_string())
+                        .at("/"),
+                )
+            } else {
+                MemoryError::Io(error)
+            }
+        })?;
         Self::from_slice(&bytes, policy)
     }
 

@@ -37,6 +37,11 @@ means without changing core proof identity.
 
 Current release: **v0.4.1**
 
+The security-upgrade candidate pins RISC Zero 3.1.0. Earlier receipts must be
+regenerated following [the verifier migration](docs/sfcs_zkvm.md); historical
+PHA and Rootprint identities do not establish acceptance of their proof
+attachments by the patched verifier.
+
 Version 0.4.1 introduces `Rootprint::verified()`, an immutable borrow that
 retains the verified replay state for subsequent Observatory checks. Memory
 Capsule verification reuses this state instead of repeatedly hashing the same
@@ -187,8 +192,11 @@ For whole-program privacy, compile ordinary guest-compatible Rust with the
 RISC Zero toolchain and prove the resulting program binary:
 
 ```bash
-cargo install power_house --features sfcs-risc0
-julian sfcs risc0-prove guest.bin \
+JULIAN_SFCS_ROOT="$HOME/.local/mfenx-sfcs-security"
+cargo install --root "$JULIAN_SFCS_ROOT" --git https://github.com/JROChub/power_house \
+  --rev 325ffe4b7ca0ab57a3687656fc3f413f3e9b16cb \
+  --locked --features sfcs-risc0 --bin julian power_house
+"$JULIAN_SFCS_ROOT/bin/julian" sfcs risc0-prove guest.bin \
   --input private-input.bin \
   --artifact-output execution.pha \
   --rootprint-output execution.rootprint.json \
@@ -196,8 +204,8 @@ julian sfcs risc0-prove guest.bin \
   --semantic-output execution.slbit.json \
   --sidecar-output execution.observatory.json \
   --report execution.report.json
-julian sfcs verify-risc0-pha execution.pha
-julian sfcs verify-risc0-capsule execution.phm
+"$JULIAN_SFCS_ROOT/bin/julian" sfcs verify-risc0-pha execution.pha
+"$JULIAN_SFCS_ROOT/bin/julian" sfcs verify-risc0-capsule execution.phm
 ```
 
 The backend rejects fake development receipts explicitly. The deterministic

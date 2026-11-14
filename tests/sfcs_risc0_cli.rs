@@ -52,7 +52,7 @@ fn cli_proves_packages_and_reverifies_private_guest_execution() {
         [0x1357_9bdf_u32.to_le_bytes(), 0x2468_ace0_u32.to_le_bytes()].concat(),
     )
     .unwrap();
-    let program = Path::new("conformance/sfcs-risc0/private-sum-v1.bin");
+    let program = Path::new("conformance/sfcs-risc0/private-sum-v2.bin");
 
     let stdout = run(&[
         "sfcs",

@@ -771,3 +771,13 @@
 ### Changed
 - Wrapped the TeX build with `fvextra` to break long lines cleanly, keeping ledger commands/URLs readable in the PDF.
 - Bumped crate version to `0.1.35` to mark this documentation-heavy release.
+
+Security-upgrade candidate, unreleased
+
+- Pin the optional RISC Zero verifier and guest SDK to 3.1.0, patched circuits
+  to 4.1.0, and the replacement Groth16 verifying key for
+  GHSA-g6qg-9j8p-7j87. Earlier receipts require regeneration.
+- Preserve the historical guest binary and add a separately versioned guest
+  rebuilt from the pinned Docker image. A legacy PHA fixture verifies its core
+  identity but must fail protocol-specific receipt verification. Generic PHA
+  and Rootprint fingerprint algorithms are unchanged.

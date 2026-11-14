@@ -31,7 +31,7 @@ pub fn digest_json<T: Serialize>(domain: &[u8], value: &T) -> Result<String, Mem
 
 /// Parses JSON while rejecting duplicate object keys and float numbers.
 pub fn parse_strict_value(input: &str) -> Result<Value, MemoryError> {
-    DuplicateKeyScanner::new(input).scan()?;
+    DuplicateKeyScanner::new(input, true).scan()?;
     let value: Value = serde_json::from_str(input)?;
     reject_noncanonical_numbers(&value, "")?;
     Ok(value)
@@ -83,13 +83,17 @@ fn escape_pointer(value: &str) -> String {
 struct DuplicateKeyScanner<'a> {
     input: &'a [u8],
     cursor: usize,
+    depth: usize,
+    integers_only: bool,
 }
 
 impl<'a> DuplicateKeyScanner<'a> {
-    fn new(input: &'a str) -> Self {
+    fn new(input: &'a str, integers_only: bool) -> Self {
         Self {
             input: input.as_bytes(),
             cursor: 0,
+            depth: 0,
+            integers_only,
         }
     }
 
@@ -107,7 +111,13 @@ impl<'a> DuplicateKeyScanner<'a> {
 
     fn value(&mut self) -> Result<(), MemoryError> {
         self.skip_ws();
-        match self.peek() {
+        if self.depth >= 128 {
+            return Err(MemoryError::Canonical(
+                "JSON nesting exceeds 128 levels".into(),
+            ));
+        }
+        self.depth += 1;
+        let result = match self.peek() {
             Some(b'{') => self.object(),
             Some(b'[') => self.array(),
             Some(b'"') => {
@@ -123,7 +133,9 @@ impl<'a> DuplicateKeyScanner<'a> {
                 self.cursor
             ))),
             None => Err(MemoryError::Canonical("unexpected end of JSON".to_string())),
-        }
+        };
+        self.depth -= 1;
+        result
     }
 
     fn object(&mut self) -> Result<(), MemoryError> {
@@ -198,6 +210,15 @@ impl<'a> DuplicateKeyScanner<'a> {
     }
 
     fn number(&mut self) -> Result<(), MemoryError> {
+        if !self.integers_only {
+            while matches!(
+                self.peek(),
+                Some(b'-' | b'+' | b'0'..=b'9' | b'.' | b'e' | b'E')
+            ) {
+                self.cursor += 1;
+            }
+            return Ok(());
+        }
         if self.consume_if(b'-') && !self.peek_is_digit() {
             return Err(MemoryError::Canonical("invalid JSON number".to_string()));
         }
@@ -280,5 +301,40 @@ impl<'a> DuplicateKeyScanner<'a> {
         let byte = self.peek()?;
         self.cursor += 1;
         Some(byte)
+    }
+}
+
+/// Parses bounded-depth JSON with duplicate rejection, without imposing capsule
+/// integer-only rules on external attachment or display data.
+pub fn parse_json_value(input: &str) -> Result<Value, MemoryError> {
+    DuplicateKeyScanner::new(input, false).scan()?;
+    serde_json::from_str(input).map_err(MemoryError::Json)
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    #[test]
+    fn deep_input_is_rejected_before_unbounded_recursion() {
+        let input = "[".repeat(10000) + "0" + &"]".repeat(10000);
+        assert!(parse_strict_value(&input)
+            .unwrap_err()
+            .to_string()
+            .contains("nesting"));
+        assert!(parse_json_value(&input)
+            .unwrap_err()
+            .to_string()
+            .contains("nesting"));
+    }
+
+    #[test]
+    fn generic_json_preserves_external_numbers_and_rejects_duplicate_keys() {
+        assert_eq!(
+            parse_json_value(r#"{"external":{"value":1.5}}"#).unwrap()["external"]["value"],
+            1.5
+        );
+        assert!(parse_strict_value(r#"{"value":1.5}"#).is_err());
+        assert!(parse_json_value(r#"{"a":1,"\u0061":2}"#).is_err());
     }
 }

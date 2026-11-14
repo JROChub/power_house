@@ -1,7 +1,7 @@
 //! Minimal file helpers for writing ledger artifacts without external crates.
 
 use std::fs::{create_dir_all, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Writes a text file to `base_dir/prefix_index.txt` using the provided lines.
@@ -47,5 +47,57 @@ mod tests {
         let contents = fs::read_to_string(path).unwrap();
         assert_eq!(contents, "hello\nworld\n");
         fs::remove_dir_all(&tmp_dir).unwrap();
+    }
+}
+
+/// Maximum allocation-facing artifact input supported by the file reader.
+pub const MAX_ARTIFACT_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Reads a regular file through a bounded stream, including growth after open.
+/// This is an input bound, not an operating-system process memory limit.
+pub fn read_bounded(path: impl AsRef<Path>, maximum: u64) -> io::Result<Vec<u8>> {
+    if maximum == 0 || maximum > MAX_ARTIFACT_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported artifact byte limit",
+        ));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > maximum {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "artifact must be a bounded regular file",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(maximum + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > maximum {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "artifact exceeds byte limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use super::*;
+    #[test]
+    fn oversized_sparse_file_rejects_before_reading() {
+        let path = std::env::temp_dir().join(format!("ph-bounded-{}", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(MAX_ARTIFACT_BYTES + 1).unwrap();
+        assert!(read_bounded(&path, 1024).is_err());
+        assert!(read_bounded(&path, u64::MAX).is_err());
+        std::fs::remove_file(path).unwrap();
     }
 }

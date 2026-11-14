@@ -10,7 +10,7 @@ use power_house::{
 use risc0_zkvm::{compute_image_id, FakeReceipt, InnerReceipt, Receipt, ReceiptClaim};
 use std::sync::OnceLock;
 
-const GUEST_PROGRAM: &[u8] = include_bytes!("../conformance/sfcs-risc0/private-sum-v1.bin");
+const GUEST_PROGRAM: &[u8] = include_bytes!("../conformance/sfcs-risc0/private-sum-v2.bin");
 const LEFT: u32 = 0x1357_9bdf;
 const RIGHT: u32 = 0x2468_ace0;
 
@@ -191,4 +191,19 @@ fn receipt_verifies_offline_inside_rootprint_memory_capsule() {
     let verified =
         verify_sfcs_risc0_private_vm_capsule(&capsule, MemoryVerificationPolicy::strict()).unwrap();
     assert_eq!(verified.statement, proof.statement);
+}
+
+#[test]
+fn legacy_receipt_keeps_its_core_identity_but_cannot_authorize_execution() {
+    let artifact: power_house::provenance::PhaArtifact = serde_json::from_slice(include_bytes!(
+        "../conformance/sfcs-risc0/legacy-3.0.6-rejected.pha"
+    ))
+    .unwrap();
+    artifact
+        .verify()
+        .expect("historical PHA core remains valid");
+    assert!(
+        verify_sfcs_risc0_private_vm_embedding(&artifact).is_err(),
+        "a legacy receipt must not pass the patched protocol verifier"
+    );
 }

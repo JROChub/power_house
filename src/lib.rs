@@ -107,7 +107,7 @@ mod data;
 pub mod economics;
 mod field;
 pub mod identity;
-mod io;
+pub mod io;
 pub mod julian;
 mod log_parser;
 pub mod memory;
