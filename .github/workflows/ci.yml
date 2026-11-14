@@ -226,7 +226,7 @@ jobs:
         run: |
           curl -L https://risczero.com/install | bash
           echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
-          "$HOME/.risc0/bin/rzup" install cargo-risczero 3.0.6
+          "$HOME/.risc0/bin/rzup" install cargo-risczero 3.1.0
           "$HOME/.risc0/bin/rzup" install rust
 
       - name: Reproduce private-VM guest execution identity
@@ -239,7 +239,7 @@ jobs:
           test -f "$rebuilt_guest"
           cargo run --quiet --locked --features sfcs-risc0 \
             --example sfcs_risc0_program_identity -- \
-            conformance/sfcs-risc0/private-sum-v1.bin \
+            conformance/sfcs-risc0/private-sum-v2.bin \
             > /tmp/pinned-program-identity
           cargo run --quiet --locked --features sfcs-risc0 \
             --example sfcs_risc0_program_identity -- \

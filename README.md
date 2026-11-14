@@ -37,6 +37,11 @@ means without changing core proof identity.
 
 Current release: **v0.4.1**
 
+The security-upgrade candidate pins RISC Zero 3.1.0. Earlier receipts must be
+regenerated following [the verifier migration](docs/sfcs_zkvm.md); historical
+PHA and Rootprint identities do not establish acceptance of their proof
+attachments by the patched verifier.
+
 Version 0.4.1 introduces `Rootprint::verified()`, an immutable borrow that
 retains the verified replay state for subsequent Observatory checks. Memory
 Capsule verification reuses this state instead of repeatedly hashing the same

@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-risc0-zkvm = { version = "3.0.6", default-features = false }
+risc0-zkvm = { version = "=3.1.0", default-features = false }

@@ -1,0 +1,23 @@
+{
+  "schema": "power-house/sfcs-conformance-fixtures/v1",
+  "fixtures": [
+    {
+      "file": "private-sum-v1.bin",
+      "bytes": 154404,
+      "sha256": "216478c6c063c16858f2ef99f4f7880f47feee913047b5a7e74734e98d1dd014",
+      "purpose": "archived guest; not rebuilt"
+    },
+    {
+      "file": "private-sum-v2.bin",
+      "bytes": 154384,
+      "sha256": "4ba49219f73b737e8bdf693833d5d6bc596741a892b3aa1bfceffb772e83aacf",
+      "purpose": "SDK 3.1.0 pinned Docker rebuild"
+    },
+    {
+      "file": "legacy-3.0.6-rejected.pha",
+      "bytes": 488318,
+      "sha256": "28bbe07d1f855849c61197b920736612dfdffb791d24b59895514a14a6ec3bbc",
+      "purpose": "historical identity; proof attachment rejected"
+    }
+  ]
+}
