@@ -192,7 +192,9 @@ For whole-program privacy, compile ordinary guest-compatible Rust with the
 RISC Zero toolchain and prove the resulting program binary:
 
 ```bash
-cargo install power_house --features sfcs-risc0
+cargo install --git https://github.com/JROChub/power_house \
+  --rev 325ffe4b7ca0ab57a3687656fc3f413f3e9b16cb \
+  --locked --features sfcs-risc0 --bin julian power_house
 julian sfcs risc0-prove guest.bin \
   --input private-input.bin \
   --artifact-output execution.pha \

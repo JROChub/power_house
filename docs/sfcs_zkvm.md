@@ -169,10 +169,13 @@ complete implementations of those languages.
 
 ## CLI Pipeline
 
-Install the whole-program backend:
+Install the pinned security candidate. The registry v0.4.1 backend predates
+this migration and must not be used for current proof authorization:
 
 ```bash
-cargo install power_house --features sfcs-risc0
+cargo install --git https://github.com/JROChub/power_house \
+  --rev 325ffe4b7ca0ab57a3687656fc3f413f3e9b16cb \
+  --locked --features sfcs-risc0 --bin julian power_house
 ```
 
 Build a RISC Zero guest with the pinned toolchain, prepare raw private input,
