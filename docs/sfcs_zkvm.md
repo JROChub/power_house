@@ -175,7 +175,7 @@ this migration and must not be used for current proof authorization:
 ```bash
 JULIAN_SFCS_ROOT="$HOME/.local/mfenx-sfcs-security"
 cargo install --root "$JULIAN_SFCS_ROOT" --git https://github.com/JROChub/power_house \
-  --rev 325ffe4b7ca0ab57a3687656fc3f413f3e9b16cb \
+  --rev a40217222b49f7cd159186ef6796a9fc1f188fc9 \
   --locked --features sfcs-risc0 --bin julian power_house
 ```
 
