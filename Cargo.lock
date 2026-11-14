@@ -3966,6 +3966,7 @@ dependencies = [
  "hex",
  "k256",
  "libp2p",
+ "libc",
  "object",
  "once_cell",
  "proptest",

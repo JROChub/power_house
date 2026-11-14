@@ -449,6 +449,9 @@ impl SfcsGraph {
     /// This parser rejects duplicate object keys before serde decoding so
     /// canonical digest inputs cannot be ambiguous.
     pub fn from_slice(bytes: &[u8]) -> Result<Self, SfcsError> {
+        if bytes.len() as u64 > crate::io::MAX_ARTIFACT_BYTES {
+            return Err(SfcsError::Canonical("SFCS input exceeds byte limit".into()));
+        }
         let text = std::str::from_utf8(bytes)
             .map_err(|error| SfcsError::Canonical(format!("SFCS JSON is not UTF-8: {error}")))?;
         DuplicateKeyScanner::new(text).scan()?;
@@ -2698,6 +2701,7 @@ fn digest_json<T: Serialize>(domain: &[u8], value: &T) -> Result<String, SfcsErr
 struct DuplicateKeyScanner<'a> {
     input: &'a [u8],
     cursor: usize,
+    depth: usize,
 }
 
 impl<'a> DuplicateKeyScanner<'a> {
@@ -2705,6 +2709,7 @@ impl<'a> DuplicateKeyScanner<'a> {
         Self {
             input: input.as_bytes(),
             cursor: 0,
+            depth: 0,
         }
     }
 
@@ -2722,7 +2727,13 @@ impl<'a> DuplicateKeyScanner<'a> {
 
     fn value(&mut self) -> Result<(), SfcsError> {
         self.skip_ws();
-        match self.peek() {
+        if self.depth >= 128 {
+            return Err(SfcsError::Canonical(
+                "SFCS JSON nesting exceeds 128 levels".into(),
+            ));
+        }
+        self.depth += 1;
+        let result = match self.peek() {
             Some(b'{') => self.object(),
             Some(b'[') => self.array(),
             Some(b'"') => {
@@ -2738,7 +2749,9 @@ impl<'a> DuplicateKeyScanner<'a> {
                 self.cursor
             ))),
             None => Err(SfcsError::Canonical("unexpected end of JSON".to_string())),
-        }
+        };
+        self.depth -= 1;
+        result
     }
 
     fn object(&mut self) -> Result<(), SfcsError> {

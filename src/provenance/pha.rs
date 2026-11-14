@@ -496,3 +496,22 @@ mod tests {
         assert!(matches!(error, PhaError::InvalidAttachment(_)));
     }
 }
+
+#[cfg(test)]
+mod unicode_conformance {
+    use super::*;
+    #[test]
+    fn scalar_order_matches_python_and_browser_vector() {
+        let artifact = PhaArtifact::new(
+            serde_json::json!({"\u{10000}": "supplementary", "\u{e000}": "bmp"}),
+            "research/canonical-probe/v1",
+            serde_json::json!({}),
+            serde_json::json!({}),
+        )
+        .unwrap();
+        assert_eq!(
+            artifact.phx_fingerprint,
+            "sha256:d307f68d655e5569d7f4acbfa6076abb33f106ef62ea1d8ce52754e818784f33"
+        );
+    }
+}

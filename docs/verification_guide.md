@@ -182,3 +182,23 @@ Record:
 
 External reproductions should publish these values independently rather than
 copying the reference artifact metadata.
+
+Input and worker limits
+
+Memory Capsule path acquisition reads at most the configured byte limit plus
+one byte, with an absolute supported limit of 128 MiB. The strict policy remains
+64 MiB. CLI PHA, Rootprint, Identity and Observatory readers use the 128 MiB
+ceiling. Acquisition rejects nonregular files and Unix symlinks. JSON scanning
+rejects duplicate keys and nesting beyond 128 levels before unbounded recursion.
+External attachment and display JSON retain their existing numeric semantics;
+the capsule/core integer-only rules are not imposed on unrelated external data.
+The established fingerprint domains and conformance vectors are unchanged.
+
+`max_memory_mb` is advisory metadata, not an OS memory limit. On Linux, invoke
+`scripts/verify_capsule_isolated.py --julian /absolute/path/julian --capsule
+/absolute/path/capsule.phm` for strict verification in a child with address-space,
+CPU, file-size and descriptor limits, a wall deadline and observed peak RSS.
+The default address-space ceiling is 512 MiB, CPU limit 30 seconds and wall
+limit 45 seconds. Address space is not RSS; use a deployment cgroup to bound
+aggregate memory and concurrency across multiple supervisors. Resource isolation
+does not make the kernel untrusted or qualify an external proof protocol.

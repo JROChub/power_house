@@ -628,3 +628,10 @@ fn strict_parser_roundtrip_matches_canonical_graph() {
             .unwrap()
     );
 }
+
+#[test]
+fn deeply_nested_json_rejects_before_recursive_scanning_overflows() {
+    let input = "[".repeat(10000) + "0" + &"]".repeat(10000);
+    let error = power_house::SfcsGraph::from_slice(input.as_bytes()).unwrap_err();
+    assert!(error.to_string().contains("nesting"));
+}
