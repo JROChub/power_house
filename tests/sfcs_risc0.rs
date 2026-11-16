@@ -207,3 +207,27 @@ fn legacy_receipt_keeps_its_core_identity_but_cannot_authorize_execution() {
         "a legacy receipt must not pass the patched protocol verifier"
     );
 }
+
+#[test]
+fn succinct_receipt_retains_the_same_statement_and_deterministic_core() {
+    let composite = real_proof();
+    let succinct =
+        SfcsRisc0PrivateVmProof::prove_succinct(GUEST_PROGRAM, &private_input()).unwrap();
+    succinct.verify(GUEST_PROGRAM).unwrap();
+    let encoded = BASE64.decode(&succinct.receipt_base64).unwrap();
+    let receipt: Receipt = bincode::deserialize(&encoded).unwrap();
+    assert!(matches!(receipt.inner, InnerReceipt::Succinct(_)));
+    assert_eq!(composite.statement, succinct.statement);
+    let original = composite
+        .to_pha_artifact("receipt-kind-continuity", GUEST_PROGRAM)
+        .unwrap();
+    let compressed = succinct
+        .to_pha_artifact("receipt-kind-continuity", GUEST_PROGRAM)
+        .unwrap();
+    assert_eq!(original.phx_fingerprint, compressed.phx_fingerprint);
+    verify_sfcs_risc0_private_vm_embedding(&compressed).unwrap();
+    assert_eq!(
+        Rootprint::new("same", original).unwrap().root_branch,
+        Rootprint::new("same", compressed).unwrap().root_branch
+    );
+}

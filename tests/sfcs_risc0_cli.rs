@@ -95,3 +95,16 @@ fn cli_proves_packages_and_reverifies_private_guest_execution() {
     let capsule_stdout = run(&["sfcs", "verify-risc0-capsule", capsule.to_str().unwrap()]);
     assert!(capsule_stdout.contains("SFCS RISC0 PRIVATE VM CAPSULE VALID"));
 }
+
+#[test]
+fn receipt_kind_is_explicit_and_unsupported_kinds_fail_before_execution() {
+    let help = run(&["sfcs", "risc0-prove", "--help"]);
+    assert!(help.contains("--receipt-kind composite|succinct"));
+    let output = Command::new(env!("CARGO_BIN_EXE_julian"))
+        .args(["sfcs", "risc0-prove", "--receipt-kind", "unsupported"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("--receipt-kind must be composite or succinct"));
+}

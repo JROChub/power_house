@@ -194,7 +194,7 @@ RISC Zero toolchain and prove the resulting program binary:
 ```bash
 JULIAN_SFCS_ROOT="$HOME/.local/mfenx-sfcs-security"
 cargo install --root "$JULIAN_SFCS_ROOT" --git https://github.com/JROChub/power_house \
-  --rev a40217222b49f7cd159186ef6796a9fc1f188fc9 \
+  --rev 559d6d044a3a2eb9461c3066ffdf6947221895b3 \
   --locked --features sfcs-risc0 --bin julian power_house
 "$JULIAN_SFCS_ROOT/bin/julian" sfcs risc0-prove guest.bin \
   --input private-input.bin \
@@ -212,6 +212,14 @@ The backend rejects fake development receipts explicitly. The deterministic
 core binds image ID, complete program digest, SFCS graph digest, public journal,
 and successful receipt claim. Receipt bytes remain outside `phx_fingerprint`,
 so proof randomization cannot rewrite program identity.
+
+
+The optional `julian sfcs risc0-prove --receipt-kind succinct` path uses RISC
+Zero's recursive compression for the same guest execution statement. The default
+remains `composite`. Compression changes receipt transport and proving cost;
+it does not expand the proved relation or alter PHA and Rootprint identity for
+the same label, guest and public journal. Both receipt kinds require the same
+protocol-specific verification and reject development receipts.
 
 The `sfcs-zk` feature continues to provide the constrained
 `u32 + u32 -> u32` private-add compiler and the older scoped per-relation VM

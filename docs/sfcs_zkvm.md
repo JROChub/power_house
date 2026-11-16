@@ -175,7 +175,7 @@ this migration and must not be used for current proof authorization:
 ```bash
 JULIAN_SFCS_ROOT="$HOME/.local/mfenx-sfcs-security"
 cargo install --root "$JULIAN_SFCS_ROOT" --git https://github.com/JROChub/power_house \
-  --rev a40217222b49f7cd159186ef6796a9fc1f188fc9 \
+  --rev 559d6d044a3a2eb9461c3066ffdf6947221895b3 \
   --locked --features sfcs-risc0 --bin julian power_house
 ```
 
@@ -292,3 +292,10 @@ Neither layer proves that the source code expresses the user's intent, that a
 public output is factually true outside the program, or that a guest did not
 publish sensitive data. Those remain source-review and application-policy
 responsibilities.
+
+The optional `julian sfcs risc0-prove --receipt-kind succinct` path uses RISC
+Zero's recursive compression for the same guest execution statement. The default
+remains `composite`. Compression changes receipt transport and proving cost;
+it does not expand the proved relation or alter PHA and Rootprint identity for
+the same label, guest and public journal. Both receipt kinds require the same
+protocol-specific verification and reject development receipts.
