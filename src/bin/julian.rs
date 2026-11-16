@@ -269,6 +269,7 @@ fn print_sfcs_help() {
         println!(
             "       [--sidecar-output <proof.observatory.json>] [--report <report.json>] [--label <name>]"
         );
+        println!("       [--receipt-kind composite|succinct] (default: composite)");
         println!("  verify-risc0-pha <artifact.pha>");
         println!("  verify-risc0-capsule <capsule.phm>");
     }
@@ -2406,6 +2407,7 @@ fn cmd_sfcs_risc0_prove(args: Vec<String>) {
         print_sfcs_help();
         return;
     }
+    let mut succinct = false;
     let mut program_path = None;
     let mut input_path = None;
     let mut artifact_output = None;
@@ -2418,6 +2420,13 @@ fn cmd_sfcs_risc0_prove(args: Vec<String>) {
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
+            "--receipt-kind" => {
+                succinct = match take_option(&mut iter, "--receipt-kind").as_str() {
+                    "composite" => false,
+                    "succinct" => true,
+                    _ => fatal("--receipt-kind must be composite or succinct"),
+                };
+            }
             "--input" => input_path = Some(PathBuf::from(take_option(&mut iter, "--input"))),
             "--artifact-output" => {
                 artifact_output = Some(PathBuf::from(take_option(&mut iter, "--artifact-output")))
@@ -2459,8 +2468,13 @@ fn cmd_sfcs_risc0_prove(args: Vec<String>) {
     let private_input = fs::read(&input_path).unwrap_or_else(|error| {
         fatal(&format!("failed to read {}: {error}", input_path.display()))
     });
-    let proof = SfcsRisc0PrivateVmProof::prove(&program, &private_input)
-        .unwrap_or_else(|error| fatal(&format!("SFCS RISC0 proving failed: {error}")));
+    let result = if succinct {
+        SfcsRisc0PrivateVmProof::prove_succinct(&program, &private_input)
+    } else {
+        SfcsRisc0PrivateVmProof::prove(&program, &private_input)
+    };
+    let proof =
+        result.unwrap_or_else(|error| fatal(&format!("SFCS RISC0 proving failed: {error}")));
     proof
         .verify(&program)
         .unwrap_or_else(|error| fatal(&format!("SFCS RISC0 verification failed: {error}")));

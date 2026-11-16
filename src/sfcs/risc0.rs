@@ -16,7 +16,8 @@ use object::{Object, ObjectSection, ObjectSegment};
 use risc0_binfmt::ProgramBinary;
 use risc0_zkvm::sha::Digestible;
 use risc0_zkvm::{
-    compute_image_id, default_prover, ExecutorEnv, InnerReceipt, Receipt, VerifierContext,
+    compute_image_id, default_prover, ExecutorEnv, InnerReceipt, ProverOpts, Receipt,
+    VerifierContext,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -85,13 +86,37 @@ impl SfcsRisc0PrivateVmProof {
     /// included in the returned proof or `.pha` artifact. The guest controls
     /// which result bytes become public by writing to its journal.
     pub fn prove(program_binary: &[u8], private_input: &[u8]) -> Result<Self, SfcsRisc0Error> {
+        Self::prove_kind(program_binary, private_input, false)
+    }
+
+    /// Proves the same execution relation using RISC Zero's succinct receipt.
+    ///
+    /// Compression changes receipt transport, not the approved guest, public
+    /// journal, verification requirements or deterministic Power House identity.
+    pub fn prove_succinct(
+        program_binary: &[u8],
+        private_input: &[u8],
+    ) -> Result<Self, SfcsRisc0Error> {
+        Self::prove_kind(program_binary, private_input, true)
+    }
+
+    fn prove_kind(
+        program_binary: &[u8],
+        private_input: &[u8],
+        succinct: bool,
+    ) -> Result<Self, SfcsRisc0Error> {
         let binding = ProgramBinding::new(program_binary)?;
         let environment = ExecutorEnv::builder()
             .write_slice(private_input)
             .build()
             .map_err(|error| SfcsRisc0Error::Prover(error.to_string()))?;
-        let receipt = default_prover()
-            .prove(environment, program_binary)
+        let prover = default_prover();
+        let result = if succinct {
+            prover.prove_with_opts(environment, program_binary, &ProverOpts::succinct())
+        } else {
+            prover.prove(environment, program_binary)
+        };
+        let receipt = result
             .map_err(|error| SfcsRisc0Error::Prover(error.to_string()))?
             .receipt;
         reject_fake_receipt(&receipt)?;

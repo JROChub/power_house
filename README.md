@@ -213,6 +213,14 @@ core binds image ID, complete program digest, SFCS graph digest, public journal,
 and successful receipt claim. Receipt bytes remain outside `phx_fingerprint`,
 so proof randomization cannot rewrite program identity.
 
+
+The optional `julian sfcs risc0-prove --receipt-kind succinct` path uses RISC
+Zero's recursive compression for the same guest execution statement. The default
+remains `composite`. Compression changes receipt transport and proving cost;
+it does not expand the proved relation or alter PHA and Rootprint identity for
+the same label, guest and public journal. Both receipt kinds require the same
+protocol-specific verification and reject development receipts.
+
 The `sfcs-zk` feature continues to provide the constrained
 `u32 + u32 -> u32` private-add compiler and the older scoped per-relation VM
 profile:

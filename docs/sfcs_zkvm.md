@@ -292,3 +292,10 @@ Neither layer proves that the source code expresses the user's intent, that a
 public output is factually true outside the program, or that a guest did not
 publish sensitive data. Those remain source-review and application-policy
 responsibilities.
+
+The optional `julian sfcs risc0-prove --receipt-kind succinct` path uses RISC
+Zero's recursive compression for the same guest execution statement. The default
+remains `composite`. Compression changes receipt transport and proving cost;
+it does not expand the proved relation or alter PHA and Rootprint identity for
+the same label, guest and public journal. Both receipt kinds require the same
+protocol-specific verification and reject development receipts.
