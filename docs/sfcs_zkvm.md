@@ -37,7 +37,7 @@ The guest decides what becomes public by committing bytes to its journal.
 Power House never treats an unverified execution trace, a coverage counter, or
 a collection of unrelated commitments as a whole-program proof.
 
-The security-upgrade candidate uses RISC Zero 3.1.0 with `disable-dev-mode`.
+The revision-pinned native distribution uses RISC Zero 3.1.0 with `disable-dev-mode`.
 It also inspects the receipt variant and rejects `InnerReceipt::Fake` before verification. Setting
 `RISC0_DEV_MODE` cannot make a fake receipt valid in this build.
 
@@ -52,6 +52,29 @@ identity can remain valid independently of its now-unacceptable proof
 attachment. This migration does not change their generic fingerprint rules.
 Previous proof-conformance results are historical observations, not current
 security qualification.
+
+The [signed qualification status](https://mfenx.com/docs/qualification/) is the
+release-authority statement for current proof authorization. It identifies the
+approved executable SHA-256, guest image/program pairs, circuit/control roots,
+verifier-parameter digests, superseded evidence and supported deployment
+combinations. The operator reproduction kit installs the pinned verifier,
+accepts fresh current receipts and rejects a genuine retired receipt and
+coherent fake/corrupted attachments. Authenticate the publisher pin through an
+independent trusted channel before using that kit.
+
+Gate 1.1.1's `qualification-status` checks the signed snapshot and installed
+executable; it does not verify an evaluation proof. Protocol-specific proof
+verification remains a separate operation. Customer policy v3 additionally
+requires current status at admission and before each serving operation.
+Offline status cannot observe uninstalled revocation: signed expiry, the
+customer's maximum age, protected sequence floors and clock remain explicit
+assumptions. Generic PHA and Rootprint verification do not inherit proof
+acceptance or serving authority from this status.
+
+The approved native binary is revision-pinned separately from the registry
+Power House 0.4.1 release. Preserve historical identities and receipts; do not
+represent a historical registry install as the patched proof verifier merely
+because its displayed product version matches.
 
 ## Deterministic SFCS Identity
 
