@@ -186,6 +186,18 @@ impl SfcsRisc0PrivateVmProof {
 
     /// Verifies the real receipt, guest image, public journal, and SFCS graph.
     pub fn verify(&self, program_binary: &[u8]) -> Result<(), SfcsRisc0Error> {
+        self.verify_with_policy(program_binary, SfcsRisc0ReceiptPolicy::default())
+    }
+
+    /// Verifies the receipt and restricts the proof systems it may use.
+    ///
+    /// With [`SfcsRisc0ReceiptPolicy::stark_only`], a receipt wrapped in a
+    /// Groth16 SNARK is rejected before any pairing-based verification runs.
+    pub fn verify_with_policy(
+        &self,
+        program_binary: &[u8],
+        policy: SfcsRisc0ReceiptPolicy,
+    ) -> Result<(), SfcsRisc0Error> {
         if self.statement.schema != SFCS_RISC0_PRIVATE_VM_PROTOCOL_V1 {
             return Err(SfcsRisc0Error::UnsupportedSchema(
                 self.statement.schema.clone(),
@@ -217,6 +229,7 @@ impl SfcsRisc0PrivateVmProof {
             .deserialize(&receipt_bytes)
             .map_err(|error| SfcsRisc0Error::Serialization(error.to_string()))?;
         reject_fake_receipt(&receipt)?;
+        enforce_receipt_policy(&receipt.inner, policy)?;
         receipt
             .verify_with_context(&VerifierContext::default(), binding.image_id)
             .map_err(|error| SfcsRisc0Error::Verification(error.to_string()))?;
@@ -313,9 +326,53 @@ impl SfcsRisc0PrivateVmProof {
     }
 }
 
+/// Proof systems accepted when verifying a private-VM receipt.
+///
+/// The default accepts every production receipt kind supported by the pinned
+/// RISC Zero verifier, which preserves existing behavior. `stark_only` accepts
+/// composite and succinct STARK receipts and rejects the optional Groth16
+/// wrapper, whose soundness rests on BN254 pairing assumptions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SfcsRisc0ReceiptPolicy {
+    /// Reject receipts that are not hash-based STARK proofs.
+    pub stark_only: bool,
+}
+
+impl SfcsRisc0ReceiptPolicy {
+    /// Accept only composite and succinct STARK receipts.
+    pub const fn stark_only() -> Self {
+        Self { stark_only: true }
+    }
+}
+
+fn enforce_receipt_policy(
+    inner: &InnerReceipt,
+    policy: SfcsRisc0ReceiptPolicy,
+) -> Result<(), SfcsRisc0Error> {
+    // An allow-list: receipt kinds added by a later verifier stay rejected
+    // under `stark_only` until they are reviewed here.
+    if policy.stark_only
+        && !matches!(
+            inner,
+            InnerReceipt::Composite(_) | InnerReceipt::Succinct(_)
+        )
+    {
+        return Err(SfcsRisc0Error::NonStarkReceipt);
+    }
+    Ok(())
+}
+
 /// Verifies a `.pha` artifact carrying a whole-program private-VM receipt.
 pub fn verify_sfcs_risc0_private_vm_embedding(
     artifact: &PhaArtifact,
+) -> Result<SfcsRisc0PrivateVmProof, SfcsRisc0Error> {
+    verify_sfcs_risc0_private_vm_embedding_with_policy(artifact, SfcsRisc0ReceiptPolicy::default())
+}
+
+/// Verifies a private-VM `.pha` artifact under an explicit receipt policy.
+pub fn verify_sfcs_risc0_private_vm_embedding_with_policy(
+    artifact: &PhaArtifact,
+    receipt_policy: SfcsRisc0ReceiptPolicy,
 ) -> Result<SfcsRisc0PrivateVmProof, SfcsRisc0Error> {
     artifact.verify().map_err(SfcsRisc0Error::Pha)?;
     if artifact.embedded_proof.protocol != SFCS_RISC0_PRIVATE_VM_PROTOCOL_V1 {
@@ -384,7 +441,9 @@ pub fn verify_sfcs_risc0_private_vm_embedding(
         &embedding.program_binary_base64,
         MAX_PROGRAM_BYTES,
     )?;
-    embedding.proof.verify(&program_binary)?;
+    embedding
+        .proof
+        .verify_with_policy(&program_binary, receipt_policy)?;
     if embedding.proof.statement != statement {
         return Err(SfcsRisc0Error::InvalidEmbedding(
             "receipt statement does not match deterministic core statement".to_string(),
@@ -423,10 +482,23 @@ pub fn verify_sfcs_risc0_private_vm_capsule(
     capsule: &MemoryCapsule,
     policy: MemoryVerificationPolicy,
 ) -> Result<SfcsRisc0PrivateVmProof, SfcsRisc0Error> {
+    verify_sfcs_risc0_private_vm_capsule_with_policy(
+        capsule,
+        policy,
+        SfcsRisc0ReceiptPolicy::default(),
+    )
+}
+
+/// Verifies a Memory Capsule and its receipt under an explicit receipt policy.
+pub fn verify_sfcs_risc0_private_vm_capsule_with_policy(
+    capsule: &MemoryCapsule,
+    policy: MemoryVerificationPolicy,
+    receipt_policy: SfcsRisc0ReceiptPolicy,
+) -> Result<SfcsRisc0PrivateVmProof, SfcsRisc0Error> {
     capsule
         .verify(policy)
         .map_err(|error| SfcsRisc0Error::Capsule(error.to_string()))?;
-    verify_sfcs_risc0_private_vm_embedding(&capsule.core.pha)
+    verify_sfcs_risc0_private_vm_embedding_with_policy(&capsule.core.pha, receipt_policy)
 }
 
 struct ProgramBinding {
@@ -635,6 +707,8 @@ pub enum SfcsRisc0Error {
     Verification(String),
     /// Development-mode receipts are never accepted.
     FakeReceipt,
+    /// The receipt policy accepts STARK receipts only.
+    NonStarkReceipt,
     /// Proof body or public binding is inconsistent.
     InvalidProof(String),
     /// `.pha` binding is inconsistent.
@@ -666,6 +740,10 @@ impl fmt::Display for SfcsRisc0Error {
                 )
             }
             Self::FakeReceipt => write!(formatter, "development-mode receipts are not accepted"),
+            Self::NonStarkReceipt => write!(
+                formatter,
+                "receipt policy accepts composite and succinct STARK receipts only"
+            ),
             Self::InvalidProof(message) => write!(formatter, "invalid private-VM proof: {message}"),
             Self::InvalidEmbedding(message) => {
                 write!(formatter, "invalid private-VM embedding: {message}")
@@ -710,5 +788,33 @@ impl From<PhaError> for SfcsRisc0Error {
 impl From<serde_json::Error> for SfcsRisc0Error {
     fn from(error: serde_json::Error) -> Self {
         Self::Json(error)
+    }
+}
+
+#[cfg(test)]
+mod receipt_policy_tests {
+    use super::*;
+    use risc0_zkvm::{sha::Digest, Groth16Receipt, MaybePruned};
+
+    fn groth16() -> InnerReceipt {
+        InnerReceipt::Groth16(Groth16Receipt::new(
+            vec![0u8; 256],
+            MaybePruned::Pruned(Digest::ZERO),
+            Digest::ZERO,
+        ))
+    }
+
+    #[test]
+    fn stark_only_rejects_a_groth16_wrapper_before_verification() {
+        assert!(matches!(
+            enforce_receipt_policy(&groth16(), SfcsRisc0ReceiptPolicy::stark_only()),
+            Err(SfcsRisc0Error::NonStarkReceipt)
+        ));
+    }
+
+    #[test]
+    fn default_policy_keeps_existing_receipt_kinds() {
+        assert!(!SfcsRisc0ReceiptPolicy::default().stark_only);
+        enforce_receipt_policy(&groth16(), SfcsRisc0ReceiptPolicy::default()).unwrap();
     }
 }

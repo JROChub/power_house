@@ -2604,19 +2604,38 @@ fn cmd_sfcs_risc0_prove(args: Vec<String>) {
     println!("private_input_embedded: false");
 }
 
+/// Removes `--stark-only` from the arguments and returns the receipt policy.
+#[cfg(feature = "sfcs-risc0")]
+fn take_receipt_policy(args: Vec<String>) -> (Vec<String>, power_house::SfcsRisc0ReceiptPolicy) {
+    let stark_only = args.iter().any(|arg| arg == "--stark-only");
+    let remaining = args
+        .into_iter()
+        .filter(|arg| arg != "--stark-only")
+        .collect();
+    (
+        remaining,
+        power_house::SfcsRisc0ReceiptPolicy { stark_only },
+    )
+}
+
 #[cfg(feature = "sfcs-risc0")]
 fn cmd_sfcs_verify_risc0_pha(args: Vec<String>) {
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
         print_sfcs_help();
         return;
     }
+    let (args, receipt_policy) = take_receipt_policy(args);
     if args.len() != 1 {
-        fatal("sfcs verify-risc0-pha requires <artifact.pha>");
+        fatal("sfcs verify-risc0-pha requires <artifact.pha> [--stark-only]");
     }
     let artifact = read_pha(Path::new(&args[0]));
-    let proof = verify_sfcs_risc0_private_vm_embedding(&artifact)
-        .unwrap_or_else(|error| fatal(&format!("SFCS RISC0 .pha verification failed: {error}")));
+    let proof =
+        power_house::verify_sfcs_risc0_private_vm_embedding_with_policy(&artifact, receipt_policy)
+            .unwrap_or_else(|error| {
+                fatal(&format!("SFCS RISC0 .pha verification failed: {error}"))
+            });
     println!("SFCS RISC0 PRIVATE VM PHA VALID");
+    println!("receipt_policy_stark_only: {}", receipt_policy.stark_only);
     println!("image_id: {}", proof.statement.image_id);
     println!("program_digest: {}", proof.statement.program_digest);
     println!("journal_digest: {}", proof.statement.journal_digest);
@@ -2632,14 +2651,20 @@ fn cmd_sfcs_verify_risc0_capsule(args: Vec<String>) {
         print_sfcs_help();
         return;
     }
+    let (args, receipt_policy) = take_receipt_policy(args);
     if args.len() != 1 {
-        fatal("sfcs verify-risc0-capsule requires <capsule.phm>");
+        fatal("sfcs verify-risc0-capsule requires <capsule.phm> [--stark-only]");
     }
     let policy = MemoryVerificationPolicy::strict();
     let capsule = read_memory_capsule(Path::new(&args[0]), &policy);
-    let proof = power_house::verify_sfcs_risc0_private_vm_capsule(&capsule, policy)
-        .unwrap_or_else(|error| fatal(&format!("SFCS RISC0 capsule verification failed: {error}")));
+    let proof = power_house::verify_sfcs_risc0_private_vm_capsule_with_policy(
+        &capsule,
+        policy,
+        receipt_policy,
+    )
+    .unwrap_or_else(|error| fatal(&format!("SFCS RISC0 capsule verification failed: {error}")));
     println!("SFCS RISC0 PRIVATE VM CAPSULE VALID");
+    println!("receipt_policy_stark_only: {}", receipt_policy.stark_only);
     println!("image_id: {}", proof.statement.image_id);
     println!("program_digest: {}", proof.statement.program_digest);
     println!("journal_digest: {}", proof.statement.journal_digest);
