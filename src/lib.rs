@@ -179,8 +179,10 @@ pub use sfcs::constraints::{
 };
 #[cfg(feature = "sfcs-risc0")]
 pub use sfcs::risc0::{
-    verify_sfcs_risc0_private_vm_capsule, verify_sfcs_risc0_private_vm_embedding, SfcsRisc0Error,
-    SfcsRisc0PrivateVmProof, SfcsRisc0PrivateVmStatement, SFCS_RISC0_PRIVATE_VM_PROTOCOL_V1,
+    verify_sfcs_risc0_private_vm_capsule, verify_sfcs_risc0_private_vm_capsule_with_policy,
+    verify_sfcs_risc0_private_vm_embedding, verify_sfcs_risc0_private_vm_embedding_with_policy,
+    SfcsRisc0Error, SfcsRisc0PrivateVmProof, SfcsRisc0PrivateVmStatement, SfcsRisc0ReceiptPolicy,
+    SFCS_RISC0_PRIVATE_VM_PROTOCOL_V1,
 };
 #[cfg(feature = "sfcs")]
 pub use sfcs::vm::{
