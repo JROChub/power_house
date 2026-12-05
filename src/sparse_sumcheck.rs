@@ -26,7 +26,18 @@ const RESPONSE_DOMAIN: &[u8] = b"power_house:v1:sparse-sumcheck-response";
 // PHSPv1 was published before the project-wide MFENX PRNG domain migration.
 // Keep its derivation domain fixed so existing certificates remain reproducible.
 const SPARSE_PRNG_DOMAIN: &[u8] = b"JROC_PRNG";
+const REPEATED_TRANSCRIPT_DOMAIN: &[u8] = b"power_house:v2:sparse-sumcheck-repetition";
 const CERTIFICATE_MAGIC: &[u8; 8] = b"PHSPv1\0\0";
+const REPEATED_CERTIFICATE_MAGIC: &[u8; 8] = b"PHSRv1\0\0";
+const REPEATED_COMMITTED_CERTIFICATE_MAGIC: &[u8; 8] = b"PHCRv1\0\0";
+
+/// Number of independent Fiat-Shamir transcripts in a repeated certificate.
+///
+/// One transcript over a 64-bit field bounds the error of a verifier that
+/// checks only round consistency and the final evaluation by roughly
+/// `num_vars / p`. Each repetition derives its challenges under a distinct
+/// domain, so all must be satisfied simultaneously.
+pub const SPARSE_REPETITIONS: usize = 3;
 const POLYNOMIAL_MAGIC: &[u8; 8] = b"PHSMv1\0\0";
 const COMMITTED_CERTIFICATE_MAGIC: &[u8; 8] = b"PHCPv1\0\0";
 const MAX_DECODED_VARIABLES: usize = 16_000_000;
@@ -333,6 +344,53 @@ pub struct CommittedSparseProof {
     pub transcript_digest: TranscriptDigest,
 }
 
+/// One independently challenged sum-check transcript of a repeated certificate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SparseRepetition {
+    /// Linear round polynomials `g_i(z) = a_i*z + b_i`.
+    pub rounds: Vec<(u64, u64)>,
+    /// Final polynomial evaluation at this repetition's challenges.
+    pub final_evaluation: u64,
+    /// Final transcript hash-chain state.
+    pub transcript_digest: TranscriptDigest,
+}
+
+/// Seeded sparse certificate with [`SPARSE_REPETITIONS`] domain-separated
+/// transcripts (`PHSRv1`). `PHSPv1` certificates are unaffected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepeatedSeededSparseProof {
+    /// Field modulus.
+    pub p: u64,
+    /// Public polynomial description.
+    pub spec: SeededSparseSpec,
+    /// Claimed Boolean-hypercube sum.
+    pub claimed_sum: u64,
+    /// Digest of the expanded sparse polynomial.
+    pub polynomial_digest: TranscriptDigest,
+    /// Independent transcripts, in repetition order.
+    pub repetitions: Vec<SparseRepetition>,
+}
+
+/// Commitment-bound sparse certificate with [`SPARSE_REPETITIONS`]
+/// domain-separated transcripts (`PHCRv1`). `PHCPv1` is unaffected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepeatedCommittedSparseProof {
+    /// Field modulus.
+    pub p: u64,
+    /// Number of variables in the committed polynomial.
+    pub num_vars: usize,
+    /// Number of terms in the committed polynomial.
+    pub num_terms: usize,
+    /// Maximum monomial degree.
+    pub max_degree: usize,
+    /// BLAKE2b-256 commitment to the canonical `PHSMv1` bytes.
+    pub polynomial_commitment: TranscriptDigest,
+    /// Claimed Boolean-hypercube sum.
+    pub claimed_sum: u64,
+    /// Independent transcripts, in repetition order.
+    pub repetitions: Vec<SparseRepetition>,
+}
+
 /// Errors returned while decoding or verifying sparse certificates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SparseProofError {
@@ -354,6 +412,8 @@ pub enum SparseProofError {
     FinalEvaluationMismatch,
     /// Transcript digest does not match the replayed transcript.
     TranscriptDigestMismatch,
+    /// A repeated certificate does not carry exactly the required transcripts.
+    RepetitionCountMismatch,
 }
 
 impl fmt::Display for SparseProofError {
@@ -362,6 +422,9 @@ impl fmt::Display for SparseProofError {
             Self::InvalidEncoding(reason) => write!(formatter, "invalid certificate: {reason}"),
             Self::InvalidPolynomial(reason) => write!(formatter, "invalid polynomial: {reason}"),
             Self::FieldMismatch => write!(formatter, "field modulus mismatch"),
+            Self::RepetitionCountMismatch => {
+                write!(formatter, "repetition count mismatch")
+            }
             Self::PolynomialDigestMismatch => write!(formatter, "polynomial digest mismatch"),
             Self::ClaimedSumMismatch => write!(formatter, "claimed sum mismatch"),
             Self::RoundCountMismatch => write!(formatter, "round count mismatch"),
@@ -449,9 +512,18 @@ impl HashChainTranscript {
         max_degree: usize,
         claimed_sum: u64,
         polynomial_digest: &TranscriptDigest,
+        repetition: Option<usize>,
     ) -> Self {
         let mut hasher = Blake2b256::new();
-        absorb_bytes(&mut hasher, TRANSCRIPT_DOMAIN);
+        match repetition {
+            // PHSPv1 and PHCPv1 keep their published transcript.
+            None => absorb_bytes(&mut hasher, TRANSCRIPT_DOMAIN),
+            Some(index) => {
+                absorb_bytes(&mut hasher, REPEATED_TRANSCRIPT_DOMAIN);
+                hasher.update(usize_word(SPARSE_REPETITIONS).to_be_bytes());
+                hasher.update(usize_word(index).to_be_bytes());
+            }
+        }
         hasher.update(p.to_be_bytes());
         hasher.update(usize_word(num_vars).to_be_bytes());
         hasher.update(usize_word(num_terms).to_be_bytes());
@@ -758,6 +830,331 @@ impl CommittedSparseProof {
     }
 }
 
+fn prove_repetitions(
+    num_vars: usize,
+    max_degree: usize,
+    terms: &[SparseTerm],
+    polynomial_digest: TranscriptDigest,
+    field: &Field,
+) -> Result<(u64, Vec<SparseRepetition>), SparseProofError> {
+    let mut claimed_sum = 0;
+    let mut repetitions = Vec::with_capacity(SPARSE_REPETITIONS);
+    for index in 0..SPARSE_REPETITIONS {
+        let execution = execute_terms(
+            num_vars,
+            max_degree,
+            terms,
+            polynomial_digest,
+            field,
+            None,
+            Some(index),
+        )?;
+        claimed_sum = execution.claimed_sum;
+        repetitions.push(SparseRepetition {
+            rounds: execution.rounds,
+            final_evaluation: execution.final_evaluation,
+            transcript_digest: execution.transcript_digest,
+        });
+    }
+    Ok((claimed_sum, repetitions))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_repetitions(
+    num_vars: usize,
+    max_degree: usize,
+    terms: &[SparseTerm],
+    polynomial_digest: TranscriptDigest,
+    field: &Field,
+    claimed_sum: u64,
+    repetitions: &[SparseRepetition],
+) -> Result<Vec<SparseVerificationReport>, SparseProofError> {
+    if repetitions.len() != SPARSE_REPETITIONS {
+        return Err(SparseProofError::RepetitionCountMismatch);
+    }
+    let mut reports = Vec::with_capacity(SPARSE_REPETITIONS);
+    for (index, repetition) in repetitions.iter().enumerate() {
+        if repetition.rounds.len() != num_vars {
+            return Err(SparseProofError::RoundCountMismatch);
+        }
+        let execution = execute_terms(
+            num_vars,
+            max_degree,
+            terms,
+            polynomial_digest,
+            field,
+            Some(&repetition.rounds),
+            Some(index),
+        )?;
+        if execution.claimed_sum != claimed_sum {
+            return Err(SparseProofError::ClaimedSumMismatch);
+        }
+        if execution.final_evaluation != repetition.final_evaluation {
+            return Err(SparseProofError::FinalEvaluationMismatch);
+        }
+        if execution.transcript_digest != repetition.transcript_digest {
+            return Err(SparseProofError::TranscriptDigestMismatch);
+        }
+        reports.push(SparseVerificationReport {
+            rounds_verified: repetition.rounds.len(),
+            term_incidences: execution.term_incidences,
+            final_evaluation: execution.final_evaluation,
+            polynomial_digest: execution.polynomial_digest,
+            transcript_digest: execution.transcript_digest,
+        });
+    }
+    Ok(reports)
+}
+
+fn push_repetitions(out: &mut Vec<u8>, repetitions: &[SparseRepetition]) {
+    push_u64(out, usize_word(repetitions.len()));
+    for repetition in repetitions {
+        for &(a, b) in &repetition.rounds {
+            push_u64(out, a);
+            push_u64(out, b);
+        }
+        push_u64(out, repetition.final_evaluation);
+        out.extend_from_slice(&repetition.transcript_digest);
+    }
+}
+
+fn read_repetitions(
+    reader: &mut CertificateReader<'_>,
+    num_vars: usize,
+) -> Result<Vec<SparseRepetition>, SparseProofError> {
+    if reader.usize()? != SPARSE_REPETITIONS {
+        return Err(SparseProofError::RepetitionCountMismatch);
+    }
+    let each = num_vars
+        .checked_mul(16)
+        .and_then(|bytes| bytes.checked_add(40))
+        .and_then(|bytes| bytes.checked_mul(SPARSE_REPETITIONS));
+    if each != Some(reader.remaining()) {
+        return Err(SparseProofError::InvalidEncoding(
+            "repetition length does not match the variable count",
+        ));
+    }
+    let mut repetitions = Vec::with_capacity(SPARSE_REPETITIONS);
+    for _ in 0..SPARSE_REPETITIONS {
+        let mut rounds = Vec::with_capacity(num_vars);
+        for _ in 0..num_vars {
+            rounds.push((reader.u64()?, reader.u64()?));
+        }
+        repetitions.push(SparseRepetition {
+            rounds,
+            final_evaluation: reader.u64()?,
+            transcript_digest: reader.digest()?,
+        });
+    }
+    Ok(repetitions)
+}
+
+impl RepeatedSeededSparseProof {
+    /// Produces a certificate with [`SPARSE_REPETITIONS`] independent transcripts.
+    pub fn prove(spec: SeededSparseSpec, field: &Field) -> Self {
+        let terms = derive_terms(&spec, field);
+        let polynomial_digest = digest_terms(&spec, &terms);
+        let (claimed_sum, repetitions) = prove_repetitions(
+            spec.num_vars,
+            spec.max_degree,
+            &terms,
+            polynomial_digest,
+            field,
+        )
+        .expect("internally generated sparse proof must be consistent");
+        Self {
+            p: field.modulus(),
+            spec,
+            claimed_sum,
+            polynomial_digest,
+            repetitions,
+        }
+    }
+
+    /// Replays every repetition; all must verify.
+    pub fn verify(&self, field: &Field) -> Result<Vec<SparseVerificationReport>, SparseProofError> {
+        if self.p != field.modulus() {
+            return Err(SparseProofError::FieldMismatch);
+        }
+        let terms = derive_terms(&self.spec, field);
+        let polynomial_digest = digest_terms(&self.spec, &terms);
+        if polynomial_digest != self.polynomial_digest {
+            return Err(SparseProofError::PolynomialDigestMismatch);
+        }
+        verify_repetitions(
+            self.spec.num_vars,
+            self.spec.max_degree,
+            &terms,
+            polynomial_digest,
+            field,
+            self.claimed_sum,
+            &self.repetitions,
+        )
+    }
+
+    /// Encodes the certificate as `PHSRv1`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(REPEATED_CERTIFICATE_MAGIC);
+        push_u64(&mut out, self.p);
+        push_u64(&mut out, usize_word(self.spec.num_vars));
+        push_u64(&mut out, usize_word(self.spec.num_terms));
+        push_u64(&mut out, usize_word(self.spec.max_degree));
+        push_u64(&mut out, usize_word(self.spec.seed.len()));
+        out.extend_from_slice(&self.spec.seed);
+        push_u64(&mut out, self.claimed_sum);
+        out.extend_from_slice(&self.polynomial_digest);
+        push_repetitions(&mut out, &self.repetitions);
+        out
+    }
+
+    /// Decodes a `PHSRv1` certificate.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, SparseProofError> {
+        let mut reader = CertificateReader::new(bytes);
+        if reader.take(8)? != REPEATED_CERTIFICATE_MAGIC {
+            return Err(SparseProofError::InvalidEncoding("bad magic"));
+        }
+        let p = reader.u64()?;
+        let num_vars = reader.usize()?;
+        let num_terms = reader.usize()?;
+        let max_degree = reader.usize()?;
+        if num_vars == 0
+            || num_vars > MAX_DECODED_VARIABLES
+            || num_terms == 0
+            || num_terms > MAX_DECODED_TERMS
+            || max_degree == 0
+            || max_degree > num_vars
+            || max_degree > MAX_DECODED_DEGREE
+            || !decoded_work_within_limits(num_terms, max_degree)
+        {
+            return Err(SparseProofError::InvalidEncoding(
+                "invalid sparse specification",
+            ));
+        }
+        let seed_len = reader.usize()?;
+        if seed_len > MAX_DECODED_SEED_BYTES || seed_len > reader.remaining() {
+            return Err(SparseProofError::InvalidEncoding(
+                "seed length exceeds input size",
+            ));
+        }
+        let seed = reader.take(seed_len)?.to_vec();
+        let claimed_sum = reader.u64()?;
+        let polynomial_digest = reader.digest()?;
+        let repetitions = read_repetitions(&mut reader, num_vars)?;
+        Ok(Self {
+            p,
+            spec: SeededSparseSpec::new(num_vars, num_terms, max_degree, seed),
+            claimed_sum,
+            polynomial_digest,
+            repetitions,
+        })
+    }
+}
+
+impl RepeatedCommittedSparseProof {
+    /// Produces a commitment-bound certificate with independent transcripts.
+    pub fn prove(
+        polynomial: &CommittedSparsePolynomial,
+        field: &Field,
+    ) -> Result<Self, SparseProofError> {
+        let polynomial_commitment = polynomial.commitment();
+        let (claimed_sum, repetitions) = prove_repetitions(
+            polynomial.num_vars,
+            polynomial.max_degree(),
+            &polynomial.terms,
+            polynomial_commitment,
+            field,
+        )?;
+        Ok(Self {
+            p: field.modulus(),
+            num_vars: polynomial.num_vars(),
+            num_terms: polynomial.num_terms(),
+            max_degree: polynomial.max_degree(),
+            polynomial_commitment,
+            claimed_sum,
+            repetitions,
+        })
+    }
+
+    /// Verifies every repetition against the separately supplied polynomial.
+    pub fn verify(
+        &self,
+        polynomial: &CommittedSparsePolynomial,
+        field: &Field,
+    ) -> Result<Vec<SparseVerificationReport>, SparseProofError> {
+        if self.p != field.modulus() {
+            return Err(SparseProofError::FieldMismatch);
+        }
+        if self.num_vars != polynomial.num_vars()
+            || self.num_terms != polynomial.num_terms()
+            || self.max_degree != polynomial.max_degree()
+            || polynomial.commitment() != self.polynomial_commitment
+        {
+            return Err(SparseProofError::PolynomialDigestMismatch);
+        }
+        verify_repetitions(
+            polynomial.num_vars,
+            polynomial.max_degree(),
+            &polynomial.terms,
+            self.polynomial_commitment,
+            field,
+            self.claimed_sum,
+            &self.repetitions,
+        )
+    }
+
+    /// Encodes the certificate as `PHCRv1`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(REPEATED_COMMITTED_CERTIFICATE_MAGIC);
+        push_u64(&mut out, self.p);
+        push_u64(&mut out, usize_word(self.num_vars));
+        push_u64(&mut out, usize_word(self.num_terms));
+        push_u64(&mut out, usize_word(self.max_degree));
+        out.extend_from_slice(&self.polynomial_commitment);
+        push_u64(&mut out, self.claimed_sum);
+        push_repetitions(&mut out, &self.repetitions);
+        out
+    }
+
+    /// Decodes a `PHCRv1` certificate.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, SparseProofError> {
+        let mut reader = CertificateReader::new(bytes);
+        if reader.take(8)? != REPEATED_COMMITTED_CERTIFICATE_MAGIC {
+            return Err(SparseProofError::InvalidEncoding("bad magic"));
+        }
+        let p = reader.u64()?;
+        let num_vars = reader.usize()?;
+        let num_terms = reader.usize()?;
+        let max_degree = reader.usize()?;
+        if num_vars == 0
+            || num_vars > MAX_DECODED_VARIABLES
+            || num_terms == 0
+            || num_terms > MAX_DECODED_TERMS
+            || max_degree == 0
+            || max_degree > num_vars
+            || max_degree > MAX_DECODED_DEGREE
+            || !decoded_work_within_limits(num_terms, max_degree)
+        {
+            return Err(SparseProofError::InvalidEncoding(
+                "invalid sparse specification",
+            ));
+        }
+        let polynomial_commitment = reader.digest()?;
+        let claimed_sum = reader.u64()?;
+        let repetitions = read_repetitions(&mut reader, num_vars)?;
+        Ok(Self {
+            p,
+            num_vars,
+            num_terms,
+            max_degree,
+            polynomial_commitment,
+            claimed_sum,
+            repetitions,
+        })
+    }
+}
+
 fn execute_sparse(
     spec: &SeededSparseSpec,
     field: &Field,
@@ -772,6 +1169,7 @@ fn execute_sparse(
         polynomial_digest,
         field,
         supplied_rounds,
+        None,
     )
 }
 
@@ -787,6 +1185,7 @@ fn execute_committed(
         polynomial.commitment(),
         field,
         supplied_rounds,
+        None,
     )
 }
 
@@ -797,6 +1196,7 @@ fn execute_terms(
     polynomial_digest: TranscriptDigest,
     field: &Field,
     supplied_rounds: Option<&[(u64, u64)]>,
+    repetition: Option<usize>,
 ) -> Result<SparseExecution, SparseProofError> {
     let term_incidences = terms.iter().map(|term| term.variables.len()).sum();
     let mut events = Vec::with_capacity(term_incidences);
@@ -830,6 +1230,7 @@ fn execute_terms(
         max_degree,
         claimed_sum,
         &polynomial_digest,
+        repetition,
     );
     let inverse_two = field.inv(2);
     let mut inverse_two_powers = vec![1u64];
@@ -1041,6 +1442,89 @@ impl<'a> CertificateReader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_certificates_use_distinct_transcripts_and_roundtrip() {
+        let field = Field::new(1_000_000_007);
+        let spec = SeededSparseSpec::new(64, 48, 6, b"repetitions".to_vec());
+        let single = SeededSparseProof::prove(spec.clone(), &field);
+        let proof = RepeatedSeededSparseProof::prove(spec, &field);
+        assert_eq!(proof.repetitions.len(), SPARSE_REPETITIONS);
+        assert_eq!(proof.claimed_sum, single.claimed_sum);
+        let mut digests = vec![single.transcript_digest];
+        for repetition in &proof.repetitions {
+            assert!(!digests.contains(&repetition.transcript_digest));
+            assert_ne!(repetition.rounds, single.rounds);
+            digests.push(repetition.transcript_digest);
+        }
+        assert_eq!(proof.verify(&field).unwrap().len(), SPARSE_REPETITIONS);
+        let bytes = proof.to_bytes();
+        assert_eq!(
+            RepeatedSeededSparseProof::from_bytes(&bytes).unwrap(),
+            proof
+        );
+        assert!(SeededSparseProof::from_bytes(&bytes).is_err());
+        assert!(RepeatedSeededSparseProof::from_bytes(&single.to_bytes()).is_err());
+        assert!(RepeatedSeededSparseProof::from_bytes(&bytes[..bytes.len() - 1]).is_err());
+
+        let mut swapped = proof.clone();
+        swapped.repetitions.swap(0, 1);
+        assert!(swapped.verify(&field).is_err());
+        let mut copied = proof.clone();
+        copied.repetitions[2] = copied.repetitions[0].clone();
+        assert!(copied.verify(&field).is_err());
+        let mut short = proof.clone();
+        short.repetitions.pop();
+        assert_eq!(
+            short.verify(&field),
+            Err(SparseProofError::RepetitionCountMismatch)
+        );
+        let mut legacy = proof.clone();
+        legacy.repetitions[0] = SparseRepetition {
+            rounds: single.rounds.clone(),
+            final_evaluation: single.final_evaluation,
+            transcript_digest: single.transcript_digest,
+        };
+        assert!(legacy.verify(&field).is_err());
+    }
+
+    #[test]
+    fn repeated_committed_certificate_binds_the_polynomial() {
+        let field = Field::new(1_000_000_007);
+        let polynomial = CommittedSparsePolynomial::new(
+            12,
+            vec![
+                SparseMonomial::new(7, vec![0, 3, 9]).unwrap(),
+                SparseMonomial::new(11, vec![2, 5]).unwrap(),
+            ],
+        )
+        .unwrap();
+        let proof = RepeatedCommittedSparseProof::prove(&polynomial, &field).unwrap();
+        assert_eq!(
+            proof.claimed_sum,
+            CommittedSparseProof::prove(&polynomial, &field)
+                .unwrap()
+                .claimed_sum
+        );
+        assert_eq!(
+            proof.verify(&polynomial, &field).unwrap().len(),
+            SPARSE_REPETITIONS
+        );
+        let bytes = proof.to_bytes();
+        assert_eq!(
+            RepeatedCommittedSparseProof::from_bytes(&bytes).unwrap(),
+            proof
+        );
+        let other = CommittedSparsePolynomial::new(
+            12,
+            vec![SparseMonomial::new(7, vec![0, 3, 8]).unwrap()],
+        )
+        .unwrap();
+        assert!(proof.verify(&other, &field).is_err());
+        let mut altered = proof.clone();
+        altered.repetitions[1].rounds[4].0 ^= 1;
+        assert!(altered.verify(&polynomial, &field).is_err());
+    }
 
     fn enumerate_sum(spec: &SeededSparseSpec, field: &Field) -> u64 {
         let terms = derive_terms(spec, field);

@@ -8,6 +8,10 @@
 //! without embedding the raw witness in `.pha`. Its individual relation
 //! proofs are not a coherent whole-trace proof; use `sfcs-risc0` for that
 //! security boundary.
+//!
+//! Deprecated: both draft profiles rely on the elliptic-curve discrete
+//! logarithm assumption and are retained only so existing artifacts remain
+//! verifiable. New work should use `sfcs-risc0` with the STARK-only policy.
 
 use super::{
     constraints::{SfcsVmConstraintError, SfcsVmConstraintProof},

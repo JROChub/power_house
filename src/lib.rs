@@ -211,8 +211,9 @@ pub use sfcs::{
     SfcsTraceStep, SovereignFastPath,
 };
 pub use sparse_sumcheck::{
-    CommittedSparsePolynomial, CommittedSparseProof, SeededSparseProof, SeededSparseSpec,
-    SparseMonomial, SparseProofError, SparseVerificationReport,
+    CommittedSparsePolynomial, CommittedSparseProof, RepeatedCommittedSparseProof,
+    RepeatedSeededSparseProof, SeededSparseProof, SeededSparseSpec, SparseMonomial,
+    SparseProofError, SparseRepetition, SparseVerificationReport, SPARSE_REPETITIONS,
 };
 pub use streaming::StreamingPolynomial;
 pub use sumcheck::{ChainedSumProof, GeneralSumClaim, GeneralSumProof, ProofStats, SumClaim};

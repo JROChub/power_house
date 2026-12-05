@@ -280,6 +280,7 @@ not allocate the expanded Boolean hypercube.
 | `PHSPv1` | Seeded sparse polynomial certificate |
 | `PHSMv1` | Canonical external sparse polynomial |
 | `PHCPv1` | Certificate bound to a `PHSMv1` commitment |
+| `PHSRv1`, `PHCRv1` | Sparse certificates with three domain-separated transcripts (recommended for new certificates) |
 
 Rust and Python consume the same canonical vectors under `conformance/`.
 Mutation tests require core changes to reject while proving that EPA mutation
@@ -487,6 +488,7 @@ Start with the [Documentation Index](docs/README.md).
 - [SDKs](docs/sdk.md)
 - [JULIAN Protocol](JULIAN_PROTOCOL.md)
 - [Sparse Security Model](docs/security_model.md)
+- [Cryptographic Scope and Post-Quantum Status](docs/cryptographic_scope.md)
 - [RPC Operations](docs/rpc_operations.md)
 - [Production RPC Deployment](docs/production_rpc_deployment.md)
 - [Stable Public Network Roadmap](docs/network_roadmap.md)
