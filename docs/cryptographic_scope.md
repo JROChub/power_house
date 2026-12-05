@@ -11,10 +11,8 @@ which are not, and which rely on quantum-vulnerable assumptions.
   no authentication of the producer, and are not a signature, key-establishment
   or encryption scheme. BLAKE2b-256 is used for transcript binding and
   polynomial commitment only.
-- **Hop correlation and replay analysis** are measurement and consistency
-  tools. They make no security claim.
 
-These are outside any FIPS 140-3 module boundary and outside CNSA 2.0
+They are outside any FIPS 140-3 module boundary and outside CNSA 2.0
 algorithm requirements.
 
 ## Repeated sparse certificates
