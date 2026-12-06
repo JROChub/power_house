@@ -1,8 +1,8 @@
 # MFENX Node Operator Guide
 
-Release scope: Power House v0.4.1.
+Release scope: Power House v0.5.0.
 
-> Historical chain 177155 tooling retained in Power House v0.4.1.
+> Historical chain 177155 tooling retained in Power House v0.5.0.
 > Public observer and validator enrollment on MFENX Native 2026 is disabled.
 > This guide documents retained tooling for isolated or explicitly configured
 > environments; its retired bootstrap addresses do not join the current chain.
@@ -27,14 +27,14 @@ unless a firewall and authenticated reverse proxy explicitly protect them.
 ## Install
 
 ```bash
-cargo install power_house --version 0.4.1 --features net --locked
+cargo install power_house --version 0.5.0 --features net --locked
 julian --version
 ```
 
 Or use the release container:
 
 ```bash
-docker pull ghcr.io/jrochub/power_house:0.4.1
+docker pull ghcr.io/jrochub/power_house:0.5.0
 ```
 
 ## Create An Identity

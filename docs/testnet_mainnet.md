@@ -1,6 +1,6 @@
 # MFENX Testnet To Mainnet Process
 
-Release scope: Power House v0.4.1.
+Release scope: Power House v0.5.0.
 
 Current network metadata identifies MFENX Native 2026 as chain `2026092601`;
 chain `177155` is retired. The current deployment runs three validator

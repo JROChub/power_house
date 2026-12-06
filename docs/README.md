@@ -1,6 +1,6 @@
 # Power House Documentation
 
-This index is the authoritative map for Power House v0.4.1 documentation.
+This index is the authoritative map for Power House v0.5.0 documentation.
 
 ## Start Here
 

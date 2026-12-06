@@ -1,8 +1,8 @@
 # Public Observer Registry
 
-Release scope: Power House v0.4.1.
+Release scope: Power House v0.5.0.
 
-> Historical chain 177155 tooling retained in Power House v0.4.1.
+> Historical chain 177155 tooling retained in Power House v0.5.0.
 > The registry, bootstrap hosts, intake routes, and website behavior below
 > describe the retired deployment. MFENX Native 2026 has no public observer
 > or validator enrollment. Use [current network status](https://mfenx.com/status.html)

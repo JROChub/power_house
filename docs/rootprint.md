@@ -1,6 +1,6 @@
 # Rootprint v1
 
-Status: normative for Power House v0.4.1.
+Status: normative for Power House v0.5.0.
 
 For repeated inspections, `Rootprint::verified()` returns an immutable borrowed
 view containing the verified graph and canonical replay state. Use

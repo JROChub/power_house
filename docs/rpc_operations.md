@@ -1,8 +1,8 @@
 # Power-House RPC Operations
 
-Release scope: Power House v0.4.1.
+Release scope: Power House v0.5.0.
 
-> Historical chain 177155 tooling retained in Power House v0.4.1.
+> Historical chain 177155 tooling retained in Power House v0.5.0.
 > The commands below describe this crate's native-transfer runtime for isolated
 > development or explicitly configured deployments. They do not join or replace
 > MFENX Native 2026, whose separately deployed runtime is `20261008.3`.

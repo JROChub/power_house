@@ -1,8 +1,8 @@
 # Signed Validator Registry
 
-Release scope: Power House v0.4.1.
+Release scope: Power House v0.5.0.
 
-> Historical chain 177155 tooling retained in Power House v0.4.1.
+> Historical chain 177155 tooling retained in Power House v0.5.0.
 > The registry and monitoring schema below belong to the retained crate runtime.
 > They do not enroll validators on MFENX Native 2026, where public enrollment is
 > disabled and the validator runtime is maintained separately. See

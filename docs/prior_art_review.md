@@ -1,6 +1,6 @@
 # Prior-Art Review
 
-Status: active technical review for Power House v0.4.1.
+Status: active technical review for Power House v0.5.0.
 
 ## Question Under Review
 

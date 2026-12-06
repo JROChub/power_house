@@ -1,8 +1,8 @@
 # 72-Hour Reliability Campaign
 
-Release scope: Power House v0.4.1.
+Release scope: Power House v0.5.0.
 
-> Historical chain 177155 tooling retained in Power House v0.4.1.
+> Historical chain 177155 tooling retained in Power House v0.5.0.
 > This controller and its three-region drills describe the retired deployment.
 > Its reports do not establish availability for MFENX Native 2026, whose three
 > validator processes share one host. Do not run these drills against that

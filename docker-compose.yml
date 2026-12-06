@@ -4,7 +4,7 @@
 # See docs/production_rpc_deployment.md for current public network identity.
 services:
   node:
-    image: ghcr.io/jrochub/power_house:0.4.1
+    image: ghcr.io/jrochub/power_house:0.5.0
     build: .
     command:
       [

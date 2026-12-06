@@ -1,5 +1,44 @@
 **Release Notes**
 
+**v0.5.0 - 2026-12-06**
+
+- Post-quantum signatures: node identities, governance approvals, swarm
+  messages and the validator registry accept hybrid Ed25519 + ML-DSA-87
+  (FIPS 204) identities and signatures. `PH_SIGNING_ALGORITHM=hybrid` signs
+  with both; `PH_SIGNATURE_POLICY=hybrid` refuses Ed25519-only signatures,
+  including a hybrid signature with its ML-DSA-87 half removed. Existing
+  Ed25519 identities and records keep verifying under the default policy.
+- Post-quantum transport: `/power-house/noise-mlkem1024/1.0.0` adds an
+  ML-KEM-1024 (FIPS 203) key exchange inside the Noise channel and seals all
+  later traffic with AES-256-GCM keys derived by HKDF-SHA-384, so recorded
+  sessions stay confidential unless both X25519 and ML-KEM-1024 are broken.
+  It is offered before plain Noise; `PH_TRANSPORT_POLICY=ml-kem-1024` refuses
+  the fallback.
+- ML-DSA-87 native transactions (type 0x51) beside secp256k1 EVM
+  transactions, with domain-separated account addresses.
+  `PH_ACCOUNT_SIGNATURE_POLICY=ml-dsa-87` refuses secp256k1 transactions at
+  admission; finalized blocks keep replaying.
+- `SfcsRisc0ReceiptPolicy { stark_only }` and `--stark-only` on
+  `julian verify-risc0-pha` / `verify-risc0-capsule` accept only hash-based
+  STARK receipts and reject Groth16 (BN254) before verification.
+- Optional succinct SFCS execution receipts
+  (`julian sfcs risc0-prove --receipt-kind succinct`); composite receipts
+  remain the default and both bind the same guest and journal.
+- SFCS moved to the patched RISC Zero verifier roots (SDK 3.1.0, circuits
+  4.1.0, GHSA-g6qg-9j8p-7j87). Receipts made with earlier verifier roots must
+  be regenerated.
+- Untrusted capsule and admission-artifact readers bound acquisition before
+  allocation and reject oversized, non-regular or deeply nested inputs.
+- Three-repetition sparse certificates (`PHSRv1` / `PHCRv1`); the existing
+  sparse formats are unchanged. `docs/cryptographic_scope.md` lists which
+  mechanisms are cryptographic and the migration state of each.
+- API changes: governance and registry types carry `PublicIdentity` instead of
+  an Ed25519 `VerifyingKey`; `decode_public_key_base64` returns the Ed25519
+  component of a hybrid identity. PHA and Rootprint identities are unchanged.
+- Network evidence is unchanged from v0.4.1: the RPC benchmark and wallet
+  observations under `benchmarks/v0.4.1/` remain bound to retired chain
+  177155, and the current network metadata still identifies chain 2026092601.
+
 **v0.4.1 - 2026-10-18**
 
 - Added an immutable `VerifiedRootprint` view that binds a checked graph to its

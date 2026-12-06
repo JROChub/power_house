@@ -1,8 +1,8 @@
 **Power House**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/JROChub/power_house/ci.yml?branch=main&label=CI)](https://github.com/JROChub/power_house/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/badge/crates.io-v0.4.1-orange)](https://crates.io/crates/power_house)
-[![docs.rs](https://img.shields.io/badge/docs.rs-v0.4.1-blue)](https://docs.rs/power_house/0.4.1/power_house/)
+[![crates.io](https://img.shields.io/badge/crates.io-v0.5.0-orange)](https://crates.io/crates/power_house)
+[![docs.rs](https://img.shields.io/badge/docs.rs-v0.5.0-blue)](https://docs.rs/power_house/0.5.0/power_house/)
 [![license](https://img.shields.io/crates/l/power_house)](LICENSE)
 
 Power House is a deterministic verification and provenance system for portable
@@ -35,7 +35,7 @@ offline-verifiable bundle.
 `slbit` is the independent semantic layer: it shows what verified proof memory
 means without changing core proof identity.
 
-Current release: **v0.4.1**
+Current release: **v0.5.0**
 
 The revision-pinned native verification distribution uses RISC Zero 3.1.0. Earlier receipts must be
 regenerated following [the verifier migration](docs/sfcs_zkvm.md); historical
@@ -44,6 +44,14 @@ attachments by the patched verifier.
 The [signed qualification status](https://mfenx.com/docs/qualification/) identifies
 the accepted executable, circuits, parameters, programs and retired evidence.
 The registry version string alone is not an approved proof-verifier identity.
+
+Version 0.5.0 adds post-quantum protection to the network layer: hybrid
+Ed25519 + ML-DSA-87 identities and signatures, an ML-KEM-1024 key exchange
+inside the Noise transport, and ML-DSA-87 native transactions, each with a
+policy setting that refuses the classical-only form. It also adds a
+STARK-only receipt policy for SFCS verification. See
+[`docs/cryptographic_scope.md`](docs/cryptographic_scope.md) and the
+[release notes](RELEASE_NOTES.md).
 
 Version 0.4.1 introduces `Rootprint::verified()`, an immutable borrow that
 retains the verified replay state for subsequent Observatory checks. Memory
