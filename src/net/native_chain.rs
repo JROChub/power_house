@@ -4,12 +4,11 @@
 //! Quorum-finalized native transfers exposed through the wallet RPC adapter.
 
 use crate::net::{
-    decode_public_key_base64, encode_public_key_base64, encode_signature_base64,
-    verify_signature_base64, StakeRegistry,
+    decode_public_key_base64, identity_base64, sign_base64, verify_signature_base64, StakeRegistry,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use blake2::digest::{consts::U32, Digest as BlakeDigest};
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::SigningKey;
 use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
 use rlp::{Rlp, RlpStream};
 use serde::{Deserialize, Serialize};
@@ -215,7 +214,7 @@ impl NativeChainRuntime {
             state_path,
             validators,
             quorum,
-            local_validator: encode_public_key_base64(&signing.verifying_key()),
+            local_validator: identity_base64(&signing),
             pending: BTreeMap::new(),
             proposals: BTreeMap::new(),
             votes: BTreeMap::new(),
@@ -1077,11 +1076,11 @@ fn expected_leader(validators: &[String], number: u64) -> String {
 }
 
 fn sign_block_hash(signing: &SigningKey, hash: &str) -> String {
-    encode_signature_base64(&signing.sign(block_signing_payload(hash).as_bytes()))
+    sign_base64(signing, block_signing_payload(hash).as_bytes())
 }
 
 fn sign_vote(signing: &SigningKey, hash: &str, number: u64) -> String {
-    encode_signature_base64(&signing.sign(vote_signing_payload(hash, number).as_bytes()))
+    sign_base64(signing, vote_signing_payload(hash, number).as_bytes())
 }
 
 fn block_signing_payload(hash: &str) -> String {
@@ -1259,7 +1258,7 @@ mod tests {
         let validators = [validator("a"), validator("b"), validator("c")];
         let validator_ids = validators
             .iter()
-            .map(|key| encode_public_key_base64(&key.verifying))
+            .map(|key| key.identity_base64())
             .collect::<Vec<_>>();
         let mut accounts = BTreeMap::new();
         accounts.insert(
@@ -1369,7 +1368,7 @@ mod tests {
     async fn empty_heartbeat_blocks_finalize_without_changing_accounts() {
         let chain_id = 177155;
         let validator = validator("heartbeat");
-        let validator_ids = vec![encode_public_key_base64(&validator.verifying)];
+        let validator_ids = vec![validator.identity_base64()];
         let mut accounts = BTreeMap::new();
         accounts.insert(
             "0x20463165245573078cfd3c5d67fd643fe8c7745e".to_string(),

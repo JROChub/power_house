@@ -2,8 +2,8 @@
 
 use crate::julian::anchor_digest;
 use crate::net::sign::{
-    decode_public_key_base64, encode_public_key_base64, encode_signature_base64, sign_payload,
-    verify_signature_base64, KeyError, KeyMaterial,
+    decode_public_key_base64, identity_base64, sign_base64, verify_signature_base64, KeyError,
+    KeyMaterial, PublicIdentity,
 };
 use crate::net::{
     attestation::{aggregate_attestations, Attestation},
@@ -36,7 +36,7 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use blake2::digest::{consts::U32, Digest as BlakeDigest};
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::SigningKey;
 use futures::StreamExt;
 use hex;
 use libp2p::{
@@ -136,13 +136,19 @@ pub struct NamespaceRule {
     pub operator_reward_bps: Option<u16>,
 }
 
-fn policy_permits(policy: &dyn MembershipPolicy, key: &[u8]) -> bool {
+/// True when the identity string `key_b64` (plain or hybrid) is a member.
+/// A hybrid member is matched only by the same hybrid identity, so the
+/// Ed25519 component alone never satisfies a post-quantum membership entry.
+fn policy_permits(policy: &dyn MembershipPolicy, key_b64: &str) -> bool {
     let members = policy.current_members();
     if members.is_empty() {
         // Empty list means everyone allowed (bootstrap mode)
         return true;
     }
-    members.iter().any(|vk| vk.to_bytes().as_slice() == key)
+    match PublicIdentity::from_base64(key_b64) {
+        Ok(identity) => members.iter().any(|member| *member == identity),
+        Err(_) => false,
+    }
 }
 
 /// Configuration and runtime context for the JULIAN network node.
@@ -356,10 +362,9 @@ struct EvidenceEnvelope {
 
 fn sign_evidence(sk: &SigningKey, ev: &EvidenceRecord) -> EvidenceEnvelope {
     let payload = serde_json::to_vec(ev).expect("evidence encode");
-    let sig = sk.sign(&payload);
     EvidenceEnvelope {
-        public_key: encode_public_key_base64(&sk.verifying_key()),
-        signature: BASE64.encode(sig.to_bytes()),
+        public_key: identity_base64(sk),
+        signature: sign_base64(sk, &payload),
         evidence: ev.clone(),
     }
 }
@@ -1167,10 +1172,9 @@ async fn handle_submit_blob(req: &HttpRequest, cfg: &BlobServiceConfig) -> Resul
         .map_err(|e| format!("encode error: {e}"))?;
 
     let (meta_path, blob_path, share_dir) = blob_paths(&cfg.base_dir, &namespace, &blob.hash);
-    let sig = sign_payload(&cfg.signing, commitment.share_root.as_bytes());
     let operator_att = StoredAttestation {
         pk: cfg.verifying_b64.clone(),
-        sig: encode_signature_base64(&sig),
+        sig: sign_base64(&cfg.signing, commitment.share_root.as_bytes()),
     };
     let mut attestations = vec![operator_att];
     if let (Some(att_pk), Some(att_sig)) = (
@@ -1829,8 +1833,10 @@ struct JrocBehaviour {
 /// the local ledger according to `cfg.quorum`.
 pub async fn run_network(cfg: NetConfig) -> Result<(), NetworkError> {
     crate::net::refresh_migration_mode_from_env();
-    let local_key_bytes = cfg.key_material.verifying.to_bytes();
-    if !policy_permits(cfg.membership_policy.as_ref(), &local_key_bytes) {
+    if !policy_permits(
+        cfg.membership_policy.as_ref(),
+        &cfg.key_material.identity_base64(),
+    ) {
         return Err(NetworkError::Key(
             "local key not permitted by identity policy".to_string(),
         ));
@@ -1882,7 +1888,7 @@ pub async fn run_network(cfg: NetConfig) -> Result<(), NetworkError> {
         let identity = MetricsIdentity {
             node_id: cfg.node_id.clone(),
             peer_id: cfg.key_material.libp2p.public().to_peer_id().to_string(),
-            public_key_b64: encode_public_key_base64(&cfg.key_material.verifying),
+            public_key_b64: cfg.key_material.identity_base64(),
             chain_id: cfg.evm_chain_id,
         };
         tokio::spawn(async move {
@@ -1897,12 +1903,12 @@ pub async fn run_network(cfg: NetConfig) -> Result<(), NetworkError> {
         mpsc::channel::<NativeChainCommand>(1024);
     let mut native_runtime = None;
     if cfg.native_chain_enabled {
-        let local_validator = encode_public_key_base64(&cfg.key_material.verifying);
+        let local_validator = cfg.key_material.identity_base64();
         let mut validators = cfg
             .membership_policy
             .current_members()
             .into_iter()
-            .map(|key| encode_public_key_base64(&key))
+            .map(|key| key.to_base64())
             .collect::<Vec<_>>();
         if validators.is_empty() {
             if cfg.quorum != 1 {
@@ -1962,7 +1968,7 @@ pub async fn run_network(cfg: NetConfig) -> Result<(), NetworkError> {
             retention_days: cfg.blob_retention_days,
             policies: cfg.blob_policies.clone(),
             signing: cfg.key_material.signing.clone(),
-            verifying_b64: encode_public_key_base64(&cfg.key_material.verifying),
+            verifying_b64: cfg.key_material.identity_base64(),
             stake_registry_path: cfg.stake_registry_path.clone(),
             token_mode_contract: cfg.token_mode_contract.clone(),
             token_oracle_rpc: cfg.token_oracle_rpc.clone(),
@@ -2273,9 +2279,7 @@ fn handle_evidence_message(cfg: &NetConfig, data: &[u8]) -> Result<(), NetworkEr
             serde_json::to_vec(&env.evidence).map_err(|e| NetworkError::Codec(e.to_string()))?;
         verify_signature_base64(&env.public_key, &payload, &env.signature)?;
         // Basic validation: ensure peer is permitted by policy.
-        let vk = decode_public_key_base64(&env.public_key)
-            .map_err(|e| NetworkError::Codec(e.to_string()))?;
-        if !policy_permits(cfg.membership_policy.as_ref(), &vk.to_bytes()) {
+        if !policy_permits(cfg.membership_policy.as_ref(), &env.public_key) {
             return Err(NetworkError::Policy("evidence sender not permitted".into()));
         }
         if let Some(path) = cfg.blob_dir.as_ref().map(|d| d.join("evidence.jsonl")) {
@@ -2377,7 +2381,7 @@ fn handle_vote_message(
     let remote_verifying = decode_public_key_base64(&vote.public_key)
         .map_err(|err| NetworkError::Codec(err.to_string()))?;
     let remote_key_bytes = remote_verifying.to_bytes();
-    if !policy_permits(cfg.membership_policy.as_ref(), &remote_key_bytes) {
+    if !policy_permits(cfg.membership_policy.as_ref(), &vote.public_key) {
         return Ok(());
     }
     bft_state.maybe_advance(cfg.bft_round_ms);
@@ -2425,12 +2429,11 @@ async fn publish_anchor_payload(
             return Ok(());
         }
     }
-    let signature = sign_payload(&cfg.key_material.signing, &payload);
-    let signature_b64 = encode_signature_base64(&signature);
+    let signature_b64 = cfg.key_material.sign_base64(&payload);
     let envelope = AnchorEnvelope {
         schema: SCHEMA_ENVELOPE.to_string(),
         schema_version: ENVELOPE_SCHEMA_VERSION,
-        public_key: encode_public_key_base64(&cfg.key_material.verifying),
+        public_key: cfg.key_material.identity_base64(),
         node_id: cfg.node_id.clone(),
         payload: BASE64.encode(&payload),
         signature: signature_b64.clone(),
@@ -2479,7 +2482,7 @@ async fn publish_anchor_payload(
                     anchor_json.clone(),
                     vec![CheckpointSignature {
                         node_id: cfg.node_id.clone(),
-                        public_key: encode_public_key_base64(&cfg.key_material.verifying),
+                        public_key: cfg.key_material.identity_base64(),
                         signature: signature_b64,
                     }],
                     latest_log_cutoff(&cfg.log_dir),
@@ -2508,7 +2511,7 @@ async fn broadcast_local_anchor(
 ) -> Result<(), NetworkError> {
     if !policy_permits(
         cfg.membership_policy.as_ref(),
-        &cfg.key_material.verifying.to_bytes(),
+        &cfg.key_material.identity_base64(),
     ) {
         return Err(NetworkError::Key(
             "local key not permitted by identity policy".to_string(),
@@ -2537,14 +2540,13 @@ async fn broadcast_anchor_vote(
     metrics: &Arc<Metrics>,
 ) -> Result<(), NetworkError> {
     let payload = vote_payload_bytes(round, anchor_hash);
-    let signature = sign_payload(&cfg.key_material.signing, &payload);
-    let signature_b64 = encode_signature_base64(&signature);
+    let signature_b64 = cfg.key_material.sign_base64(&payload);
     let vote = AnchorVoteJson {
         schema: SCHEMA_VOTE.to_string(),
         network: NETWORK_ID.to_string(),
         round,
         anchor_hash: anchor_hash.to_string(),
-        public_key: encode_public_key_base64(&cfg.key_material.verifying),
+        public_key: cfg.key_material.identity_base64(),
         signature: signature_b64,
     };
     let message = serde_json::to_vec(&vote).map_err(|err| NetworkError::Codec(err.to_string()))?;
@@ -2574,7 +2576,7 @@ async fn bft_tick(
 ) -> Result<(), NetworkError> {
     if !policy_permits(
         cfg.membership_policy.as_ref(),
-        &cfg.key_material.verifying.to_bytes(),
+        &cfg.key_material.identity_base64(),
     ) {
         return Err(NetworkError::Key(
             "local key not permitted by identity policy".to_string(),
@@ -2720,7 +2722,9 @@ async fn handle_event(
                 let remote_verifying = decode_public_key_base64(&envelope.public_key)
                     .map_err(|err| NetworkError::Codec(err.to_string()))?;
                 let remote_key_bytes = remote_verifying.to_bytes();
-                if !policy_permits(cfg.membership_policy.as_ref(), &remote_key_bytes) {
+                let remote_identity = PublicIdentity::from_base64(&envelope.public_key)
+                    .map_err(|err| NetworkError::Codec(err.to_string()))?;
+                if !policy_permits(cfg.membership_policy.as_ref(), &envelope.public_key) {
                     metrics.inc_gossipsub_rejects();
                     record_invalid(invalid_counters, propagation_source, metrics);
                     println!(
@@ -2861,7 +2865,7 @@ async fn handle_event(
                         "anchor divergence with peer {}: digest mismatch",
                         envelope.node_id
                     );
-                    if let Err(slash_err) = cfg.membership_policy.record_slash(&remote_verifying) {
+                    if let Err(slash_err) = cfg.membership_policy.record_slash(&remote_identity) {
                         eprintln!(
                             "failed to record slash for {}: {}",
                             envelope.node_id, slash_err
@@ -2918,7 +2922,7 @@ async fn handle_event(
                         Err(err) => {
                             println!("anchor divergence with peer {}: {}", envelope.node_id, err);
                             if let Err(slash_err) =
-                                cfg.membership_policy.record_slash(&remote_verifying)
+                                cfg.membership_policy.record_slash(&remote_identity)
                             {
                                 eprintln!(
                                     "failed to record slash for {}: {}",
@@ -3338,8 +3342,8 @@ fn latest_da_commitments(blob_dir: &Option<PathBuf>) -> Vec<DaCommitmentJson> {
 }
 
 fn lookup_stake(cfg: &NetConfig, pk_b64: &str) -> Option<u64> {
-    let vk = decode_public_key_base64(pk_b64).ok()?;
-    if let Some(weight) = cfg.membership_policy.stake_for(&vk) {
+    let identity = PublicIdentity::from_base64(pk_b64).ok()?;
+    if let Some(weight) = cfg.membership_policy.stake_for(&identity) {
         return Some(weight);
     }
     if let Some(path) = &cfg.stake_registry_path {
@@ -3422,8 +3426,8 @@ fn record_slash_with_registry(
     pk_b64: &str,
     reason: &str,
 ) {
-    if let Ok(vk) = decode_public_key_base64(pk_b64) {
-        if let Err(err) = policy.record_slash(&vk) {
+    if let Ok(identity) = PublicIdentity::from_base64(pk_b64) {
+        if let Err(err) = policy.record_slash(&identity) {
             eprintln!("failed to record slash in policy: {err}");
         }
     }
@@ -3719,7 +3723,7 @@ mod tests {
             retention_days: None,
             policies: None,
             signing: signing.clone(),
-            verifying_b64: encode_public_key_base64(&signing.verifying_key()),
+            verifying_b64: identity_base64(&signing),
             stake_registry_path: Some(base_dir.join("stake_registry.json")),
             token_mode_contract: None,
             token_oracle_rpc: None,

@@ -3743,10 +3743,7 @@ fn cmd_keygen(args: Vec<String>) {
     }
     fs::write(&out_path, format!("{encoded}\n"))
         .unwrap_or_else(|err| fatal(&format!("failed to write identity: {err}")));
-    println!(
-        "public_key_b64: {}",
-        power_house::net::encode_public_key_base64(&material.verifying)
-    );
+    println!("public_key_b64: {}", material.identity_base64());
     println!("identity_path: {}", out_path.display());
 }
 
@@ -3769,7 +3766,7 @@ fn cmd_key_info(args: Vec<String>) {
     let key_spec = key_spec.unwrap_or_else(|| fatal("key-info requires a key specification"));
     let material = load_or_derive_keypair(&Ed25519KeySource::from_spec(Some(&key_spec)))
         .unwrap_or_else(|err| fatal(&format!("failed to load key: {err}")));
-    let public_key = power_house::net::encode_public_key_base64(&material.verifying);
+    let public_key = material.identity_base64();
     let peer_id = material.libp2p.public().to_peer_id().to_string();
 
     if json {
@@ -4228,7 +4225,7 @@ fn diagnose_observer(options: &ObserverCliOptions) -> ObserverDiagnosis {
     let key_result = load_or_derive_keypair(&Ed25519KeySource::from_spec(Some(&options.key_spec)));
     let (peer_id, public_key_b64) = match key_result {
         Ok(material) => {
-            let public_key = power_house::net::encode_public_key_base64(&material.verifying);
+            let public_key = material.identity_base64();
             let peer_id = material.libp2p.public().to_peer_id().to_string();
             checks.push(observer_check(
                 "node key",

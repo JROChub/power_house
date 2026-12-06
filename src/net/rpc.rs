@@ -783,7 +783,7 @@ async fn read_http_request(
 mod tests {
     use super::*;
     use crate::net::{
-        encode_public_key_base64, load_or_derive_keypair,
+        load_or_derive_keypair,
         native_chain::{
             normalize_evm_address, signed_test_transfer, NativeChainMessage,
             NativeChainMessagePayload, NativeChainRuntime, NativeChainState,
@@ -834,7 +834,7 @@ mod tests {
 
         let validator =
             load_or_derive_keypair(&Ed25519KeySource::Seed("rpc-http".to_string())).unwrap();
-        let validators = vec![encode_public_key_base64(&validator.verifying)];
+        let validators = vec![validator.identity_base64()];
         let state_path = root.join("native_chain_state.json");
         let state = NativeChainState::load_or_initialize(
             &state_path,

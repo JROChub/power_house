@@ -1,9 +1,7 @@
 #![cfg(feature = "net")]
 
-use crate::net::sign::encode_public_key_base64;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use crate::net::sign::PublicIdentity;
 use blake2::digest::{consts::U32, Digest};
-use ed25519_dalek::{Signature, VerifyingKey, PUBLIC_KEY_LENGTH, SIGNATURE_LENGTH};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -16,7 +14,7 @@ use thiserror::Error;
 /// Abstract governance backend that decides which peer keys are currently eligible.
 pub trait MembershipPolicy: Send + Sync {
     /// Returns the currently active membership public keys.
-    fn current_members(&self) -> Vec<VerifyingKey>;
+    fn current_members(&self) -> Vec<PublicIdentity>;
 
     /// Validates a proposed update and, if valid, produces a new policy.
     fn verify_update(&self, update: &GovernanceUpdate) -> Result<(), PolicyUpdateError>;
@@ -28,12 +26,12 @@ pub trait MembershipPolicy: Send + Sync {
     fn name(&self) -> &'static str;
 
     /// Records a slash event for the supplied identity. Default: no-op.
-    fn record_slash(&self, _key: &VerifyingKey) -> Result<(), PolicyUpdateError> {
+    fn record_slash(&self, _key: &PublicIdentity) -> Result<(), PolicyUpdateError> {
         Ok(())
     }
 
     /// Returns the bonded stake weight for a key, if tracked.
-    fn stake_for(&self, _key: &VerifyingKey) -> Option<u64> {
+    fn stake_for(&self, _key: &PublicIdentity) -> Option<u64> {
         None
     }
 }
@@ -168,7 +166,7 @@ pub enum PolicyUpdateError {
 
 /// Read-only membership backend powered by a static allowlist.
 pub struct StaticPolicy {
-    members: Vec<VerifyingKey>,
+    members: Vec<PublicIdentity>,
 }
 
 impl StaticPolicy {
@@ -205,7 +203,7 @@ impl StaticPolicy {
 }
 
 impl MembershipPolicy for StaticPolicy {
-    fn current_members(&self) -> Vec<VerifyingKey> {
+    fn current_members(&self) -> Vec<PublicIdentity> {
         if self.members.is_empty() {
             Vec::new()
         } else {
@@ -239,8 +237,8 @@ struct AllowListFile {
 pub struct MultisigPolicy {
     state_path: PathBuf,
     threshold: usize,
-    signers: HashSet<VerifyingKey>,
-    members: Vec<VerifyingKey>,
+    signers: HashSet<PublicIdentity>,
+    members: Vec<PublicIdentity>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -279,8 +277,8 @@ impl MultisigPolicy {
     fn persist(&self) -> Result<(), PolicyUpdateError> {
         let state = MultisigState {
             threshold: self.threshold,
-            signers: self.signers.iter().map(encode_public_key_base64).collect(),
-            members: self.members.iter().map(encode_public_key_base64).collect(),
+            signers: self.signers.iter().map(PublicIdentity::to_base64).collect(),
+            members: self.members.iter().map(PublicIdentity::to_base64).collect(),
         };
         let canonical = serde_json::to_string_pretty(&state).unwrap();
         fs::write(&self.state_path, canonical).map_err(|err| PolicyUpdateError::Io(err.to_string()))
@@ -288,7 +286,7 @@ impl MultisigPolicy {
 }
 
 impl MembershipPolicy for MultisigPolicy {
-    fn current_members(&self) -> Vec<VerifyingKey> {
+    fn current_members(&self) -> Vec<PublicIdentity> {
         self.members.clone()
     }
 
@@ -301,28 +299,18 @@ impl MembershipPolicy for MultisigPolicy {
         }
         let canonical = canonical_update_payload(update)?;
         let mut approvals = 0usize;
-        let mut seen: HashSet<[u8; PUBLIC_KEY_LENGTH]> = HashSet::new();
+        // One approval per Ed25519 key, whether presented plain or hybrid.
+        let mut seen: HashSet<[u8; 32]> = HashSet::new();
         for approval in &update.signatures {
             let signer = decode_public_key(&approval.signer)?;
             if !self.signers.contains(&signer) {
                 return Err(PolicyUpdateError::Unauthorized);
             }
-            if !seen.insert(signer.to_bytes()) {
+            if !seen.insert(signer.ed25519.to_bytes()) {
                 continue;
             }
-            let signature_bytes = BASE64
-                .decode(&approval.signature)
-                .map_err(|err| PolicyUpdateError::Decode(err.to_string()))?;
-            if signature_bytes.len() != SIGNATURE_LENGTH {
-                return Err(PolicyUpdateError::Decode("invalid signature length".into()));
-            }
-            let sig_array: [u8; SIGNATURE_LENGTH] = signature_bytes
-                .as_slice()
-                .try_into()
-                .expect("signature length checked");
-            let signature = Signature::from_bytes(&sig_array);
             signer
-                .verify_strict(&canonical, &signature)
+                .verify_strict(&canonical, &approval.signature)
                 .map_err(|_| PolicyUpdateError::BadSignature)?;
             approvals += 1;
         }
@@ -386,7 +374,7 @@ struct StakeDeposit {
 
 #[derive(Clone)]
 struct StakeAccount {
-    key: VerifyingKey,
+    key: PublicIdentity,
     bond: u64,
     slashed: bool,
 }
@@ -397,7 +385,7 @@ pub struct StakePolicy {
     threshold: usize,
     bond_threshold: u64,
     slash_pct: u8,
-    signers: HashSet<VerifyingKey>,
+    signers: HashSet<PublicIdentity>,
     state: Mutex<HashMap<Vec<u8>, StakeAccount>>,
 }
 
@@ -464,7 +452,7 @@ impl StakePolicy {
         let entries = locked
             .values()
             .map(|account| StakeEntry {
-                public_key: encode_public_key_base64(&account.key),
+                public_key: account.key.to_base64(),
                 bond: account.bond,
                 slashed: account.slashed,
             })
@@ -472,7 +460,7 @@ impl StakePolicy {
         let state = StakeState {
             threshold: self.threshold,
             bond_threshold: self.bond_threshold,
-            signers: self.signers.iter().map(encode_public_key_base64).collect(),
+            signers: self.signers.iter().map(PublicIdentity::to_base64).collect(),
             entries,
         };
         let pretty = serde_json::to_string_pretty(&state)
@@ -508,28 +496,18 @@ impl StakePolicy {
         let canonical = canonical_stake_payload(&metadata)?;
 
         let mut approvals = 0usize;
-        let mut seen: HashSet<[u8; PUBLIC_KEY_LENGTH]> = HashSet::new();
+        // One approval per Ed25519 key, whether presented plain or hybrid.
+        let mut seen: HashSet<[u8; 32]> = HashSet::new();
         for approval in &update.signatures {
             let signer = decode_public_key(&approval.signer)?;
             if !self.signers.contains(&signer) {
                 return Err(PolicyUpdateError::Unauthorized);
             }
-            if !seen.insert(signer.to_bytes()) {
+            if !seen.insert(signer.ed25519.to_bytes()) {
                 continue;
             }
-            let signature_bytes = BASE64
-                .decode(&approval.signature)
-                .map_err(|err| PolicyUpdateError::Decode(err.to_string()))?;
-            if signature_bytes.len() != SIGNATURE_LENGTH {
-                return Err(PolicyUpdateError::Decode("invalid signature length".into()));
-            }
-            let sig_array: [u8; SIGNATURE_LENGTH] = signature_bytes
-                .as_slice()
-                .try_into()
-                .expect("signature length checked");
-            let signature = Signature::from_bytes(&sig_array);
             signer
-                .verify_strict(&canonical, &signature)
+                .verify_strict(&canonical, &approval.signature)
                 .map_err(|_| PolicyUpdateError::BadSignature)?;
             approvals += 1;
         }
@@ -552,12 +530,12 @@ impl StakePolicy {
 }
 
 impl MembershipPolicy for StakePolicy {
-    fn current_members(&self) -> Vec<VerifyingKey> {
+    fn current_members(&self) -> Vec<PublicIdentity> {
         let guard = self.state.lock().expect("stake state poisoned");
         guard
             .values()
             .filter(|account| account.bond >= self.bond_threshold && !account.slashed)
-            .map(|account| account.key)
+            .map(|account| account.key.clone())
             .collect()
     }
 
@@ -593,7 +571,7 @@ impl MembershipPolicy for StakePolicy {
         "stake"
     }
 
-    fn record_slash(&self, key: &VerifyingKey) -> Result<(), PolicyUpdateError> {
+    fn record_slash(&self, key: &PublicIdentity) -> Result<(), PolicyUpdateError> {
         let mut guard = self.state.lock().expect("stake state poisoned");
         guard
             .entry(key.to_bytes().to_vec())
@@ -601,14 +579,14 @@ impl MembershipPolicy for StakePolicy {
                 self.apply_slash(account);
             })
             .or_insert(StakeAccount {
-                key: *key,
+                key: key.clone(),
                 bond: 0,
                 slashed: true,
             });
         self.persist(&guard)
     }
 
-    fn stake_for(&self, key: &VerifyingKey) -> Option<u64> {
+    fn stake_for(&self, key: &PublicIdentity) -> Option<u64> {
         let guard = self.state.lock().expect("stake state poisoned");
         guard
             .get(&key.to_bytes().to_vec())
@@ -621,17 +599,8 @@ impl MembershipPolicy for StakePolicy {
 // Helpers
 // ---------------------------------------------------------------------
 
-fn decode_public_key(input: &str) -> Result<VerifyingKey, PolicyUpdateError> {
-    let decoded = BASE64
-        .decode(input)
-        .map_err(|err| PolicyUpdateError::Decode(err.to_string()))?;
-    if decoded.len() != PUBLIC_KEY_LENGTH {
-        return Err(PolicyUpdateError::Decode(
-            "unexpected public key length".into(),
-        ));
-    }
-    VerifyingKey::from_bytes(decoded.as_slice().try_into().unwrap())
-        .map_err(|err| PolicyUpdateError::Decode(err.to_string()))
+fn decode_public_key(input: &str) -> Result<PublicIdentity, PolicyUpdateError> {
+    PublicIdentity::from_base64(input).map_err(|err| PolicyUpdateError::Decode(err.to_string()))
 }
 
 fn canonical_update_payload(update: &GovernanceUpdate) -> Result<Vec<u8>, PolicyUpdateError> {
@@ -649,4 +618,101 @@ fn canonical_update_payload(update: &GovernanceUpdate) -> Result<Vec<u8>, Policy
 
 fn canonical_stake_payload(meta: &StakeUpdateMetadata) -> Result<Vec<u8>, PolicyUpdateError> {
     serde_json::to_vec(meta).map_err(|err| PolicyUpdateError::Decode(err.to_string()))
+}
+
+#[cfg(test)]
+mod post_quantum_tests {
+    use super::*;
+    use crate::net::sign::{
+        load_or_derive_keypair, sign_bytes_with, Ed25519KeySource, SigningAlgorithm,
+    };
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+
+    fn signer(seed: &str) -> ed25519_dalek::SigningKey {
+        load_or_derive_keypair(&Ed25519KeySource::Seed(seed.to_string()))
+            .unwrap()
+            .signing
+    }
+
+    fn policy(dir: &Path, signers: &[String]) -> MultisigPolicy {
+        let path = dir.join("multisig.json");
+        let state = MultisigState {
+            threshold: 1,
+            signers: signers.to_vec(),
+            members: signers.to_vec(),
+        };
+        fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+        MultisigPolicy::load(&path).unwrap()
+    }
+
+    fn approve(
+        update: &mut GovernanceUpdate,
+        key: &ed25519_dalek::SigningKey,
+        algorithm: SigningAlgorithm,
+    ) {
+        let payload = canonical_update_payload(update).unwrap();
+        update.signatures.push(SignedApproval {
+            signer: PublicIdentity::of(key, algorithm).to_base64(),
+            signature: BASE64.encode(sign_bytes_with(key, algorithm, &payload)),
+        });
+    }
+
+    #[test]
+    fn hybrid_signer_approves_and_ed25519_component_alone_does_not() {
+        let dir = std::env::temp_dir().join(format!("ph-gov-pq-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let key = signer("governance-pq");
+        let hybrid = PublicIdentity::of(&key, SigningAlgorithm::Hybrid).to_base64();
+        let policy = policy(&dir, &[hybrid.clone()]);
+        assert_eq!(
+            policy.current_members(),
+            vec![PublicIdentity::from_base64(&hybrid).unwrap()]
+        );
+
+        let base = GovernanceUpdate {
+            new_members: vec![hybrid.clone()],
+            metadata: None,
+            signatures: Vec::new(),
+        };
+        let mut good = base.clone();
+        approve(&mut good, &key, SigningAlgorithm::Hybrid);
+        policy.verify_update(&good).unwrap();
+
+        // The same Ed25519 key presented as a plain identity is not a signer.
+        let mut plain = base.clone();
+        approve(&mut plain, &key, SigningAlgorithm::Ed25519);
+        assert!(matches!(
+            policy.verify_update(&plain),
+            Err(PolicyUpdateError::Unauthorized)
+        ));
+
+        // A changed hybrid signature fails.
+        let mut bad = good.clone();
+        let mut raw = BASE64.decode(&bad.signatures[0].signature).unwrap();
+        let last = raw.len() - 1;
+        raw[last] ^= 1;
+        bad.signatures[0].signature = BASE64.encode(raw);
+        assert!(matches!(
+            policy.verify_update(&bad),
+            Err(PolicyUpdateError::BadSignature)
+        ));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn plain_ed25519_signer_still_verifies_during_migration() {
+        let dir = std::env::temp_dir().join(format!("ph-gov-plain-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let key = signer("governance-plain");
+        let plain = PublicIdentity::of(&key, SigningAlgorithm::Ed25519).to_base64();
+        let policy = policy(&dir, &[plain.clone()]);
+        let mut update = GovernanceUpdate {
+            new_members: vec![plain],
+            metadata: None,
+            signatures: Vec::new(),
+        };
+        approve(&mut update, &key, SigningAlgorithm::Ed25519);
+        policy.verify_update(&update).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
