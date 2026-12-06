@@ -21,6 +21,7 @@ pub mod migration;
 pub mod native_chain;
 /// Identity admission policy helpers.
 pub mod policy;
+pub mod pq_transport;
 /// MetaMask-compatible EVM JSON-RPC facade for native token balances.
 pub mod rpc;
 /// Machine-readable schema types shared across the network CLI and swarm.

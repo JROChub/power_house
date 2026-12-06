@@ -44,7 +44,6 @@ use libp2p::{
     identify, identity,
     kad::{self, store::MemoryStore},
     multiaddr::Protocol,
-    noise,
     swarm::{NetworkBehaviour, Swarm, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, SwarmBuilder,
 };
@@ -2140,12 +2139,14 @@ pub async fn run_network(cfg: NetConfig) -> Result<(), NetworkError> {
 
 fn build_swarm(cfg: &NetConfig) -> Result<Swarm<JrocBehaviour>, NetworkError> {
     let identity = cfg.key_material.libp2p.clone();
+    let transport_policy =
+        crate::net::pq_transport::TransportPolicy::from_env().map_err(NetworkError::Libp2p)?;
 
     let builder = SwarmBuilder::with_existing_identity(identity)
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
-            noise::Config::new,
+            |key: &identity::Keypair| crate::net::pq_transport::Config::new(key, transport_policy),
             yamux::Config::default,
         )
         .map_err(|err| NetworkError::Libp2p(format!("{err:?}")))?
