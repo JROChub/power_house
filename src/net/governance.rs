@@ -663,7 +663,7 @@ mod post_quantum_tests {
         fs::create_dir_all(&dir).unwrap();
         let key = signer("governance-pq");
         let hybrid = PublicIdentity::of(&key, SigningAlgorithm::Hybrid).to_base64();
-        let policy = policy(&dir, &[hybrid.clone()]);
+        let policy = policy(&dir, std::slice::from_ref(&hybrid));
         assert_eq!(
             policy.current_members(),
             vec![PublicIdentity::from_base64(&hybrid).unwrap()]
@@ -705,7 +705,7 @@ mod post_quantum_tests {
         fs::create_dir_all(&dir).unwrap();
         let key = signer("governance-plain");
         let plain = PublicIdentity::of(&key, SigningAlgorithm::Ed25519).to_base64();
-        let policy = policy(&dir, &[plain.clone()]);
+        let policy = policy(&dir, std::slice::from_ref(&plain));
         let mut update = GovernanceUpdate {
             new_members: vec![plain],
             metadata: None,

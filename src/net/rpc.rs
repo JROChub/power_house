@@ -3,9 +3,9 @@
 //! MetaMask-compatible JSON-RPC backed exclusively by finalized native-chain state.
 
 use crate::net::native_chain::{
-    decode_eip1559_transaction, decode_hex_prefixed, normalize_evm_address, to_quantity_u128,
-    to_quantity_u64, FinalizedNativeBlock, NativeChainCommand, NativeTransaction,
-    SharedNativeChainState, NATIVE_DECIMAL_FACTOR, NATIVE_GAS_LIMIT, NATIVE_GAS_PRICE,
+    decode_hex_prefixed, normalize_evm_address, to_quantity_u128, to_quantity_u64,
+    FinalizedNativeBlock, NativeChainCommand, NativeTransaction, SharedNativeChainState,
+    NATIVE_DECIMAL_FACTOR, NATIVE_GAS_LIMIT, NATIVE_GAS_PRICE,
 };
 use blake2::digest::{consts::U32, Digest as BlakeDigest};
 use serde::Deserialize;
@@ -467,8 +467,12 @@ async fn send_raw_transaction(
 ) -> Result<Value, RpcError> {
     let raw_hex = required_string(&request.params, 0, "raw transaction")?;
     let raw = decode_hex_prefixed(&raw_hex).map_err(RpcError::invalid_params)?;
-    let transaction =
-        decode_eip1559_transaction(&raw, cfg.chain_id).map_err(RpcError::invalid_params)?;
+    let transaction = crate::net::native_chain::admit_transaction(
+        &raw,
+        cfg.chain_id,
+        crate::net::native_chain::account_signature_policy(),
+    )
+    .map_err(RpcError::invalid_params)?;
     let hash = transaction.hash.clone();
     let (sender, receiver) = oneshot::channel();
     cfg.command_sender

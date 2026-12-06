@@ -214,7 +214,7 @@ impl NativeChainRuntime {
             state_path,
             validators,
             quorum,
-            local_validator: identity_base64(&signing),
+            local_validator: identity_base64(signing),
             pending: BTreeMap::new(),
             proposals: BTreeMap::new(),
             votes: BTreeMap::new(),
@@ -842,6 +842,252 @@ pub fn decode_eip1559_transaction(
     })
 }
 
+// ---------------------------------------------------------------------------
+// Post-quantum account transactions (type 0x51, ML-DSA-87).
+//
+// EIP-1559 (type 0x02) transactions are signed by Ethereum wallets with
+// secp256k1 and stay accepted for compatibility. Type 0x51 carries the same
+// transfer fields plus the sender's ML-DSA-87 (FIPS 204) public key and
+// signature. The sender address is the last 20 bytes of
+// keccak256(ML_DSA_ACCOUNT_DOMAIN || public key), so the account is bound to
+// the post-quantum key. PH_ACCOUNT_SIGNATURE_POLICY=ml-dsa-87 refuses new
+// secp256k1 transactions; already finalized blocks still replay.
+// ---------------------------------------------------------------------------
+
+/// Typed-transaction byte of an ML-DSA-87 transfer.
+pub const ML_DSA_TRANSACTION_TYPE: u8 = 0x51;
+/// Domain for deriving an account address from an ML-DSA-87 key.
+pub const ML_DSA_ACCOUNT_DOMAIN: &[u8] = b"power_house:ml-dsa-87-account:v1\0";
+/// ML-DSA-87 context string of transaction signatures.
+pub const ML_DSA_TRANSACTION_CONTEXT: &[u8] = b"power_house:native-tx:ml-dsa-87:v1";
+const ML_DSA_PUBLIC_KEY_BYTES: usize = 2592;
+const ML_DSA_SIGNATURE_BYTES: usize = 4627;
+
+/// Which account signatures new transactions may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountSignaturePolicy {
+    /// secp256k1 (EIP-1559) and ML-DSA-87 transactions.
+    Secp256k1OrMlDsa87,
+    /// Only ML-DSA-87 transactions.
+    MlDsa87Only,
+}
+
+impl AccountSignaturePolicy {
+    /// Parses `any` (default) or `ml-dsa-87`.
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value.trim() {
+            "" | "any" | "secp256k1-or-ml-dsa-87" => Ok(Self::Secp256k1OrMlDsa87),
+            "ml-dsa-87" | "pq-required" => Ok(Self::MlDsa87Only),
+            other => Err(format!("unknown account signature policy {other:?}")),
+        }
+    }
+}
+
+/// Process policy from `PH_ACCOUNT_SIGNATURE_POLICY`.
+pub fn account_signature_policy() -> AccountSignaturePolicy {
+    static VALUE: std::sync::OnceLock<AccountSignaturePolicy> = std::sync::OnceLock::new();
+    *VALUE.get_or_init(|| {
+        AccountSignaturePolicy::parse(
+            &std::env::var("PH_ACCOUNT_SIGNATURE_POLICY").unwrap_or_default(),
+        )
+        .unwrap_or_else(|err| panic!("PH_ACCOUNT_SIGNATURE_POLICY: {err}"))
+    })
+}
+
+/// Address of the account controlled by an ML-DSA-87 public key.
+pub fn ml_dsa_account_address(public_key: &[u8]) -> String {
+    let mut data = Vec::with_capacity(ML_DSA_ACCOUNT_DOMAIN.len() + public_key.len());
+    data.extend_from_slice(ML_DSA_ACCOUNT_DOMAIN);
+    data.extend_from_slice(public_key);
+    format!("0x{}", hex::encode(&keccak256(&data)[12..]))
+}
+
+#[allow(clippy::too_many_arguments)] // mirrors the signed RLP field list
+fn ml_dsa_unsigned(
+    chain_id: u64,
+    nonce: u64,
+    max_priority_fee_per_gas: u128,
+    max_fee_per_gas: u128,
+    gas_limit: u64,
+    to: &[u8],
+    value_wei: u128,
+    public_key: &[u8],
+) -> Vec<u8> {
+    let mut stream = RlpStream::new_list(10);
+    stream.append(&chain_id);
+    stream.append(&nonce);
+    stream.append(&max_priority_fee_per_gas);
+    stream.append(&max_fee_per_gas);
+    stream.append(&gas_limit);
+    stream.append(&to);
+    stream.append(&value_wei);
+    stream.append(&&[][..]);
+    stream.begin_list(0);
+    stream.append(&public_key);
+    let mut message = vec![ML_DSA_TRANSACTION_TYPE];
+    message.extend_from_slice(stream.out().as_ref());
+    message
+}
+
+/// Builds a signed type-0x51 transfer from a 32-byte ML-DSA-87 seed.
+pub fn sign_ml_dsa_transfer(
+    seed: &[u8; 32],
+    chain_id: u64,
+    nonce: u64,
+    to: [u8; 20],
+    value_wei: u128,
+    max_priority_fee_per_gas: u128,
+    max_fee_per_gas: u128,
+) -> Vec<u8> {
+    use ml_dsa::signature::Keypair;
+    let mut xi = ml_dsa::Seed::default();
+    xi.copy_from_slice(seed);
+    let key = ml_dsa::SigningKey::<ml_dsa::MlDsa87>::from_seed(&xi);
+    let public_key = key.verifying_key().encode();
+    let message = ml_dsa_unsigned(
+        chain_id,
+        nonce,
+        max_priority_fee_per_gas,
+        max_fee_per_gas,
+        NATIVE_GAS_LIMIT,
+        &to,
+        value_wei,
+        &public_key,
+    );
+    let signature = key
+        .expanded_key()
+        .sign_deterministic(&message, ML_DSA_TRANSACTION_CONTEXT)
+        .expect("context is shorter than 256 bytes")
+        .encode();
+    let mut stream = RlpStream::new_list(11);
+    let fields = Rlp::new(&message[1..]);
+    for index in 0..10 {
+        stream.append_raw(fields.at(index).expect("own encoding").as_raw(), 1);
+    }
+    stream.append(&signature.as_slice());
+    let mut raw = vec![ML_DSA_TRANSACTION_TYPE];
+    raw.extend_from_slice(stream.out().as_ref());
+    raw
+}
+
+/// Decodes and verifies a type-0x51 ML-DSA-87 transaction.
+pub fn decode_ml_dsa_transaction(
+    raw: &[u8],
+    expected_chain_id: u64,
+) -> Result<NativeTransaction, String> {
+    if raw.first().copied() != Some(ML_DSA_TRANSACTION_TYPE) {
+        return Err("not an ML-DSA-87 transaction".to_string());
+    }
+    let rlp = Rlp::new(&raw[1..]);
+    if !rlp.is_list() || rlp.item_count().map_err(|err| err.to_string())? != 11 {
+        return Err("invalid ML-DSA-87 transaction RLP payload".to_string());
+    }
+    let chain_id = rlp_u64(&rlp, 0)?;
+    if chain_id != expected_chain_id {
+        return Err(format!(
+            "chainId mismatch: transaction={chain_id} configured={expected_chain_id}"
+        ));
+    }
+    let nonce = rlp_u64(&rlp, 1)?;
+    let max_priority_fee_per_gas = rlp_u128(&rlp, 2)?;
+    let max_fee_per_gas = rlp_u128(&rlp, 3)?;
+    let gas_limit = rlp_u64(&rlp, 4)?;
+    if gas_limit < NATIVE_GAS_LIMIT {
+        return Err(format!("gas limit must be at least {NATIVE_GAS_LIMIT}"));
+    }
+    let to_bytes = rlp_data(&rlp, 5)?;
+    if to_bytes.len() != 20 {
+        return Err("contract creation is not supported".to_string());
+    }
+    let value_wei = rlp_u128(&rlp, 6)?;
+    let value_units = wei_to_native_units(value_wei)?;
+    if !rlp_data(&rlp, 7)?.is_empty() {
+        return Err("contract calldata is not supported".to_string());
+    }
+    let access_list = rlp.at(8).map_err(|err| err.to_string())?;
+    if !access_list.is_list() || access_list.item_count().map_err(|err| err.to_string())? != 0 {
+        return Err("access lists are not supported for ML-DSA-87 transactions".to_string());
+    }
+    let public_key = rlp_data(&rlp, 9)?;
+    let signature = rlp_data(&rlp, 10)?;
+    if public_key.len() != ML_DSA_PUBLIC_KEY_BYTES || signature.len() != ML_DSA_SIGNATURE_BYTES {
+        return Err("invalid ML-DSA-87 key or signature length".to_string());
+    }
+    let message = ml_dsa_unsigned(
+        chain_id,
+        nonce,
+        max_priority_fee_per_gas,
+        max_fee_per_gas,
+        gas_limit,
+        to_bytes,
+        value_wei,
+        public_key,
+    );
+    // The signed fields must be exactly the canonical encoding of the decoded values.
+    let mut canonical = message.clone();
+    canonical.truncate(1);
+    let mut stream = RlpStream::new_list(11);
+    let fields = Rlp::new(&message[1..]);
+    for index in 0..10 {
+        stream.append_raw(fields.at(index).map_err(|err| err.to_string())?.as_raw(), 1);
+    }
+    stream.append(&signature);
+    canonical.extend_from_slice(stream.out().as_ref());
+    if canonical != raw {
+        return Err("non-canonical ML-DSA-87 transaction encoding".to_string());
+    }
+    let encoded_key = ml_dsa::EncodedVerifyingKey::<ml_dsa::MlDsa87>::try_from(public_key)
+        .map_err(|_| "invalid ML-DSA-87 public key".to_string())?;
+    let verifying = ml_dsa::VerifyingKey::<ml_dsa::MlDsa87>::decode(&encoded_key);
+    let encoded_signature = ml_dsa::EncodedSignature::<ml_dsa::MlDsa87>::try_from(signature)
+        .map_err(|_| "invalid ML-DSA-87 signature".to_string())?;
+    let decoded_signature = ml_dsa::Signature::<ml_dsa::MlDsa87>::decode(&encoded_signature)
+        .ok_or_else(|| "malformed ML-DSA-87 signature".to_string())?;
+    if !verifying.verify_with_context(&message, ML_DSA_TRANSACTION_CONTEXT, &decoded_signature) {
+        return Err("ML-DSA-87 signature verification failed".to_string());
+    }
+    Ok(NativeTransaction {
+        hash: format!("0x{}", hex::encode(keccak256(raw))),
+        raw: format!("0x{}", hex::encode(raw)),
+        from: ml_dsa_account_address(public_key),
+        to: format!("0x{}", hex::encode(to_bytes)),
+        nonce,
+        value_wei: to_quantity_u128(value_wei),
+        value_units,
+        gas_limit,
+        max_fee_per_gas: to_quantity_u128(max_fee_per_gas),
+        max_priority_fee_per_gas: to_quantity_u128(max_priority_fee_per_gas),
+        input: "0x".to_string(),
+        y_parity: 0,
+        r: "0x0".to_string(),
+        s: "0x0".to_string(),
+    })
+}
+
+/// Decodes any supported transaction type (consensus replay: no admission policy).
+pub fn decode_transaction(raw: &[u8], expected_chain_id: u64) -> Result<NativeTransaction, String> {
+    match raw.first().copied() {
+        Some(ML_DSA_TRANSACTION_TYPE) => decode_ml_dsa_transaction(raw, expected_chain_id),
+        _ => decode_eip1559_transaction(raw, expected_chain_id),
+    }
+}
+
+/// Decodes a transaction for admission under `policy`.
+pub fn admit_transaction(
+    raw: &[u8],
+    expected_chain_id: u64,
+    policy: AccountSignaturePolicy,
+) -> Result<NativeTransaction, String> {
+    if policy == AccountSignaturePolicy::MlDsa87Only
+        && raw.first().copied() != Some(ML_DSA_TRANSACTION_TYPE)
+    {
+        return Err(
+            "account signature policy requires ML-DSA-87 (type 0x51) transactions".to_string(),
+        );
+    }
+    decode_transaction(raw, expected_chain_id)
+}
+
 pub fn decode_hex_prefixed(input: &str) -> Result<Vec<u8>, String> {
     let raw = input
         .trim()
@@ -872,7 +1118,7 @@ pub fn to_quantity_u128(value: u128) -> String {
 
 fn validate_transaction(state: &NativeChainState, tx: &NativeTransaction) -> Result<(), String> {
     let raw = decode_hex_prefixed(&tx.raw)?;
-    let decoded = decode_eip1559_transaction(&raw, state.chain_id)?;
+    let decoded = admit_transaction(&raw, state.chain_id, account_signature_policy())?;
     if &decoded != tx {
         return Err("transaction fields do not match signed raw payload".to_string());
     }
@@ -895,7 +1141,7 @@ fn apply_transaction_to_accounts(
     tx: &NativeTransaction,
 ) -> Result<(), String> {
     let raw = decode_hex_prefixed(&tx.raw)?;
-    if decode_eip1559_transaction(&raw, chain_id)? != *tx {
+    if decode_transaction(&raw, chain_id)? != *tx {
         return Err("transaction fields do not match signed raw payload".to_string());
     }
     let from = normalize_evm_address(&tx.from).ok_or_else(|| "invalid sender".to_string())?;
@@ -1246,6 +1492,131 @@ pub(crate) fn signed_test_transfer(
 mod tests {
     use super::*;
     use crate::net::{load_or_derive_keypair, Ed25519KeySource};
+
+    #[test]
+    fn ml_dsa_transfer_round_trip_binds_the_sender_key() {
+        let chain_id = 177155;
+        let units = 3u128;
+        let raw = sign_ml_dsa_transfer(
+            &[5u8; 32],
+            chain_id,
+            0,
+            [9u8; 20],
+            units * NATIVE_DECIMAL_FACTOR,
+            0,
+            0,
+        );
+        let tx = decode_ml_dsa_transaction(&raw, chain_id).unwrap();
+        assert_eq!(tx.value_units, 3);
+        assert_eq!(tx.to, format!("0x{}", hex::encode([9u8; 20])));
+        let public_key = &Rlp::new(&raw[1..]).at(9).unwrap().data().unwrap().to_vec();
+        assert_eq!(tx.from, ml_dsa_account_address(public_key));
+        assert_eq!(decode_transaction(&raw, chain_id).unwrap(), tx);
+        // A different seed controls a different account.
+        let other = sign_ml_dsa_transfer(
+            &[6u8; 32],
+            chain_id,
+            0,
+            [9u8; 20],
+            units * NATIVE_DECIMAL_FACTOR,
+            0,
+            0,
+        );
+        assert_ne!(
+            decode_ml_dsa_transaction(&other, chain_id).unwrap().from,
+            tx.from
+        );
+        // Wrong chain is refused.
+        assert!(decode_ml_dsa_transaction(&raw, chain_id + 1).is_err());
+    }
+
+    #[test]
+    fn ml_dsa_transfer_rejects_tampering() {
+        let chain_id = 177155;
+        let raw = sign_ml_dsa_transfer(
+            &[7u8; 32],
+            chain_id,
+            4,
+            [1u8; 20],
+            NATIVE_DECIMAL_FACTOR,
+            0,
+            0,
+        );
+        // Flip a byte in each region: header, value, public key, signature.
+        for index in [3usize, 40, 200, raw.len() - 10] {
+            let mut changed = raw.clone();
+            changed[index] ^= 1;
+            assert!(
+                decode_ml_dsa_transaction(&changed, chain_id).is_err(),
+                "byte {index} accepted"
+            );
+        }
+        let mut truncated = raw.clone();
+        truncated.pop();
+        assert!(decode_ml_dsa_transaction(&truncated, chain_id).is_err());
+    }
+
+    #[test]
+    fn account_policy_refuses_new_secp256k1_transactions_only_when_set() {
+        let chain_id = 177155;
+        let secp = signed_test_transfer([7u8; 32], chain_id, 0, [9u8; 20], 1);
+        let secp_raw = decode_hex_prefixed(&secp.raw).unwrap();
+        let pq_raw = sign_ml_dsa_transfer(
+            &[8u8; 32],
+            chain_id,
+            0,
+            [9u8; 20],
+            NATIVE_DECIMAL_FACTOR,
+            0,
+            0,
+        );
+        let any = AccountSignaturePolicy::Secp256k1OrMlDsa87;
+        let pq_only = AccountSignaturePolicy::MlDsa87Only;
+        assert_eq!(admit_transaction(&secp_raw, chain_id, any).unwrap(), secp);
+        assert!(admit_transaction(&secp_raw, chain_id, pq_only).is_err());
+        admit_transaction(&pq_raw, chain_id, pq_only).unwrap();
+        // Replay of an already finalized secp256k1 transaction is unaffected.
+        assert_eq!(decode_transaction(&secp_raw, chain_id).unwrap(), secp);
+        assert_eq!(AccountSignaturePolicy::parse("ml-dsa-87").unwrap(), pq_only);
+        assert!(AccountSignaturePolicy::parse("ecdsa").is_err());
+    }
+
+    #[test]
+    fn ml_dsa_transfer_moves_balance() {
+        let chain_id = 177155;
+        let raw = sign_ml_dsa_transfer(
+            &[9u8; 32],
+            chain_id,
+            0,
+            [2u8; 20],
+            2 * NATIVE_DECIMAL_FACTOR,
+            0,
+            0,
+        );
+        let tx = decode_ml_dsa_transaction(&raw, chain_id).unwrap();
+        let mut accounts = BTreeMap::new();
+        accounts.insert(
+            tx.from.clone(),
+            NativeAccount {
+                balance: 5,
+                nonce: 0,
+            },
+        );
+        apply_transaction_to_accounts(chain_id, &mut accounts, &tx).unwrap();
+        assert_eq!(
+            accounts[&tx.from],
+            NativeAccount {
+                balance: 3,
+                nonce: 1
+            }
+        );
+        assert_eq!(
+            accounts[&format!("0x{}", hex::encode([2u8; 20]))].balance,
+            2
+        );
+        // The same transaction cannot be applied twice (nonce).
+        assert!(apply_transaction_to_accounts(chain_id, &mut accounts, &tx).is_err());
+    }
 
     fn validator(seed: &str) -> crate::net::KeyMaterial {
         load_or_derive_keypair(&Ed25519KeySource::Seed(seed.to_string())).unwrap()

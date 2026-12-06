@@ -145,7 +145,7 @@ fn policy_permits(policy: &dyn MembershipPolicy, key_b64: &str) -> bool {
         return true;
     }
     match PublicIdentity::from_base64(key_b64) {
-        Ok(identity) => members.iter().any(|member| *member == identity),
+        Ok(identity) => members.contains(&identity),
         Err(_) => false,
     }
 }
