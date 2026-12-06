@@ -1,6 +1,6 @@
 # MFENX Incident Response
 
-Release scope: Power House v0.4.1.
+Release scope: Power House v0.5.0.
 
 ## Severity
 

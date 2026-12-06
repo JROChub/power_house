@@ -1,6 +1,6 @@
 # Truth Boundary
 
-Status: active security statement for Power House v0.4.1.
+Status: active security statement for Power House v0.5.0.
 
 ## What Power House Proves
 

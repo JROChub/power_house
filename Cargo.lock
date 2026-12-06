@@ -4106,7 +4106,7 @@ dependencies = [
 
 [[package]]
 name = "power_house"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "aes-gcm",
  "ark-bn254 0.4.0",

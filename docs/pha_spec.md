@@ -2,7 +2,7 @@
 
 ## Status
 
-Normative for Power House v0.4.1.
+Normative for Power House v0.5.0.
 
 This document defines the portable Power House Archive v1 JSON format. The
 schema identifier is:

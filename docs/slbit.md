@@ -1,8 +1,8 @@
 # Power House + slbit Observatory
 
-Status: active integration guide for Power House v0.4.1 and slbit v3.1.2.
+Status: active integration guide for Power House v0.5.0 and slbit v3.1.2.
 
-Power House 0.4.1 can verify multiple sidecars against one `Rootprint::verified()`
+Power House 0.5.0 can verify multiple sidecars against one `Rootprint::verified()`
 view with `ObservatorySidecar::verify_verified`. This reuses core validation
 without trusting a caller-supplied digest or permitting mutation of the checked
 graph. SLBIT 3.1.1 introduced iterative graph traversal and predecessor-based
