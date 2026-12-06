@@ -100,6 +100,10 @@ net = [
   "dep:futures",
   "dep:k256",
   "dep:libp2p",
+  "dep:ml-dsa",
+  "dep:ml-kem",
+  "dep:aes-gcm",
+  "dep:hkdf",
   "dep:once_cell",
   "dep:rand_core",
   "dep:reqwest",
@@ -137,6 +141,10 @@ libp2p = { version = "0.56", default-features = false, features = [
   "tokio",
   "yamux",
 ], optional = true }
+aes-gcm = { version = "0.10", optional = true }
+hkdf = { version = "0.12", optional = true }
+ml-kem = { version = "=0.3.2", default-features = false, optional = true }
+ml-dsa = { version = "=0.1.0-rc.11", default-features = false, features = ["alloc"], optional = true }
 once_cell = { version = "1", optional = true }
 object = { version = "0.36", default-features = false, features = ["read", "std"], optional = true }
 rand = "0.8"

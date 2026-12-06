@@ -1,9 +1,6 @@
 #![cfg(feature = "net")]
 
-use crate::net::sign::{
-    decode_public_key_base64, encode_public_key_base64, encode_signature_base64, sign_payload,
-    verify_signature_base64, KeyMaterial,
-};
+use crate::net::sign::{decode_public_key_base64, verify_signature_base64, KeyMaterial};
 use libp2p::{identity, multiaddr::Protocol, Multiaddr, PeerId};
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -103,7 +100,7 @@ impl ValidatorRegistration {
         valid_until_unix: u64,
         key_material: &KeyMaterial,
     ) -> Result<Self, ValidatorRegistryError> {
-        let public_key_b64 = encode_public_key_base64(&key_material.verifying);
+        let public_key_b64 = key_material.identity_base64();
         let peer_id = key_material.libp2p.public().to_peer_id().to_string();
         let mut registration = Self {
             schema: VALIDATOR_REGISTRATION_SCHEMA.to_string(),
@@ -121,10 +118,7 @@ impl ValidatorRegistration {
             signature_b64: String::new(),
         };
         registration.validate_fields(chain_id, issued_at_unix)?;
-        registration.signature_b64 = encode_signature_base64(&sign_payload(
-            &key_material.signing,
-            &registration.payload()?,
-        ));
+        registration.signature_b64 = key_material.sign_base64(&registration.payload()?);
         Ok(registration)
     }
 
@@ -362,7 +356,7 @@ impl ObserverRegistration {
         valid_until_unix: u64,
         key_material: &KeyMaterial,
     ) -> Result<Self, ValidatorRegistryError> {
-        let public_key_b64 = encode_public_key_base64(&key_material.verifying);
+        let public_key_b64 = key_material.identity_base64();
         let peer_id = key_material.libp2p.public().to_peer_id().to_string();
         let mut registration = Self {
             schema: OBSERVER_REGISTRATION_SCHEMA.to_string(),
@@ -380,10 +374,7 @@ impl ObserverRegistration {
             signature_b64: String::new(),
         };
         registration.validate_fields(chain_id, issued_at_unix)?;
-        registration.signature_b64 = encode_signature_base64(&sign_payload(
-            &key_material.signing,
-            &registration.payload()?,
-        ));
+        registration.signature_b64 = key_material.sign_base64(&registration.payload()?);
         Ok(registration)
     }
 
